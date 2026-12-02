@@ -41,6 +41,8 @@ for prov in ["groq", "gemini"]:
     if not ai[prov]: print(f"     {prov}: no key set, skipped"); continue
     t = rpc(A, "admin_test_ai", {"provider": prov})
     print(f"     {prov} test:", t.get("provider"), (t.get("reply") or "")[:60], t.get("errors") or "")
+    if prov == "gemini" and not t.get("ok") and ("high demand" in (t.get("errors") or "") or " 503 " in (t.get("errors") or "")):
+        print("  warn gemini key accepted but Google reported temporary high demand; it will be used when available"); continue
     check(t.get("ok"), f"{prov} answers on its own (backup works)")
 print("2. Student")
 S = login(f"ci-stu-{sfx}", st["temp_password"])
