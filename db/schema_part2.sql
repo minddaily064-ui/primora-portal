@@ -185,14 +185,14 @@ begin
       'sections', (select jsonb_agg(jsonb_build_object('title', s->>'title', 'html', left(s->>'html', 8000)))
                    from jsonb_array_elements(md.sections) s where coalesce(s->>'audience','all') = 'all'
                    and s->>'key' in ('why','outcomes','activities','deliverable','quality_gate','copilot'))) end,
-    'draft', left(coalesce(pr.draft_body,''), 4000),
+    'draft', left(coalesce(pr.draft_body,''), 2500),
     'memory', st.compass_memory,
     'latest_feedback', (select left(r.feedback, 1500) from public.reviews r join public.submissions s on s.id = r.submission_id
         where s.student_id = st.id and s.module_id = md.id order by r.created_at desc limit 1),
-    'files', coalesce((select jsonb_agg(jsonb_build_object('name', u.name, 'text', left(u.extracted_text, 8000)))
+    'files', coalesce((select jsonb_agg(jsonb_build_object('name', u.name, 'text', left(u.extracted_text, 4000)))
         from public.uploads u where u.owner_id = st.id and u.id::text in (select jsonb_array_elements_text(coalesce(upload_ids,'[]'::jsonb)))), '[]'::jsonb),
     'history', coalesce((select jsonb_agg(jsonb_build_object('role', role, 'content', content) order by id)
-        from (select * from public.copilot_messages where student_id = st.id and not cleared and module_id is not distinct from md.id order by id desc limit 8) h), '[]'::jsonb));
+        from (select * from public.copilot_messages where student_id = st.id and not cleared and module_id is not distinct from md.id order by id desc limit 6) h), '[]'::jsonb));
 end $$;
 
 create or replace function public._copilot_prompt(ctx jsonb) returns text
@@ -230,7 +230,7 @@ begin
     out := out || E'\n\nCURRENT MODULE: ' || (md->>'code') || ' "' || (md->>'title') || '" (' || (md->>'kind') || ')';
     if coalesce(md->>'summary','') <> '' then out := out || E'\n- Summary: ' || (md->>'summary'); end if;
     for s in select * from jsonb_array_elements(coalesce(md->'sections','[]'::jsonb)) loop
-      out := out || E'\n- ' || (s->>'title') || ': ' || left(public._strip_html(s->>'html'), 1500);
+      out := out || E'\n- ' || (s->>'title') || ': ' || left(public._strip_html(s->>'html'), 700);
     end loop;
   end if;
   if coalesce(ctx->>'draft','') <> '' then out := out || E'\n\nSTUDENT''S CURRENT DRAFT (their own words: give feedback, do not rewrite it):\n' || (ctx->>'draft'); end if;

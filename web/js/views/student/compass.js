@@ -203,6 +203,7 @@ export function mountCompass(main, { moduleId = null, title = '', getUploads = (
     try {
       if (beforeSend) { try { await beforeSend(); } catch { /* draft save problems are shown elsewhere */ } }
       const r = await api.rpc('copilot_ask', { module_id: moduleId, message: text, upload_ids: [...picked] });
+      if (r && r.error) throw new Error(r.error);
       messages.push({ role: 'assistant', content: r.reply || '', created_at: new Date().toISOString() });
       setUsage(r.used_today, r.limit);
       renderChat();

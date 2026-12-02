@@ -1199,14 +1199,14 @@ begin
       'sections', (select jsonb_agg(jsonb_build_object('title', s->>'title', 'html', left(s->>'html', 8000)))
                    from jsonb_array_elements(md.sections) s where coalesce(s->>'audience','all') = 'all'
                    and s->>'key' in ('why','outcomes','activities','deliverable','quality_gate','copilot'))) end,
-    'draft', left(coalesce(pr.draft_body,''), 4000),
+    'draft', left(coalesce(pr.draft_body,''), 2500),
     'memory', st.compass_memory,
     'latest_feedback', (select left(r.feedback, 1500) from public.reviews r join public.submissions s on s.id = r.submission_id
         where s.student_id = st.id and s.module_id = md.id order by r.created_at desc limit 1),
-    'files', coalesce((select jsonb_agg(jsonb_build_object('name', u.name, 'text', left(u.extracted_text, 8000)))
+    'files', coalesce((select jsonb_agg(jsonb_build_object('name', u.name, 'text', left(u.extracted_text, 4000)))
         from public.uploads u where u.owner_id = st.id and u.id::text in (select jsonb_array_elements_text(coalesce(upload_ids,'[]'::jsonb)))), '[]'::jsonb),
     'history', coalesce((select jsonb_agg(jsonb_build_object('role', role, 'content', content) order by id)
-        from (select * from public.copilot_messages where student_id = st.id and not cleared and module_id is not distinct from md.id order by id desc limit 8) h), '[]'::jsonb));
+        from (select * from public.copilot_messages where student_id = st.id and not cleared and module_id is not distinct from md.id order by id desc limit 6) h), '[]'::jsonb));
 end $$;
 
 create or replace function public._copilot_prompt(ctx jsonb) returns text
@@ -1244,7 +1244,7 @@ begin
     out := out || E'\n\nCURRENT MODULE: ' || (md->>'code') || ' "' || (md->>'title') || '" (' || (md->>'kind') || ')';
     if coalesce(md->>'summary','') <> '' then out := out || E'\n- Summary: ' || (md->>'summary'); end if;
     for s in select * from jsonb_array_elements(coalesce(md->'sections','[]'::jsonb)) loop
-      out := out || E'\n- ' || (s->>'title') || ': ' || left(public._strip_html(s->>'html'), 1500);
+      out := out || E'\n- ' || (s->>'title') || ': ' || left(public._strip_html(s->>'html'), 700);
     end loop;
   end if;
   if coalesce(ctx->>'draft','') <> '' then out := out || E'\n\nSTUDENT''S CURRENT DRAFT (their own words: give feedback, do not rewrite it):\n' || (ctx->>'draft'); end if;
@@ -1595,8 +1595,14 @@ begin
   end if;
   res := public._ai_complete(prompt, ctx->'history', msg);
   if res->>'text' is null then
-    raise log 'Compass providers failed: %', res->>'errors';
-    raise exception 'Compass is busy right now (free AI limit reached). Please try again in a few minutes.';
+    -- second try with a much smaller prompt (fits every free model's per-minute token allowance)
+    res := public._ai_complete(left(prompt, 3500) || coalesce(E'\n\nMEMORY:\n' || left(mem, 800), ''), '[]'::jsonb, msg);
+  end if;
+  if res->>'text' is null then
+    insert into public.ai_errors(detail) values (left(coalesce(res->>'errors','unknown'), 4000));
+    delete from public.ai_errors where id < (select max(id) - 200 from public.ai_errors);
+    return jsonb_build_object('error', 'Compass is busy right now (free AI limit reached). Please try again in a minute.',
+      'used_today', used, 'limit', lim);
   end if;
   insert into public.copilot_messages(student_id, module_id, role, content) values (m.id, mid, 'user', left(msg, 20000));
   insert into public.copilot_messages(student_id, module_id, role, content, provider) values (m.id, mid, 'assistant', left(res->>'text', 20000), res->>'provider');
@@ -1733,7 +1739,6 @@ do $$ begin
   end if;
 end $$;
 
-select public._apply_function_grants();
 grant execute on function public.storage_can_admin(text) to authenticated;
 
 -- ---------- Compass chats clear when the student closes Compass (short project memory stays) ----------
@@ -1769,6 +1774,22 @@ create or replace function public._copilot_history_rows(sid uuid, mid text) retu
 language sql stable security definer set search_path = public as $$
   select coalesce(jsonb_agg(jsonb_build_object('role', role, 'content', content) order by id), '[]'::jsonb)
   from (select * from public.copilot_messages where student_id = sid and not cleared and module_id is not distinct from mid order by id desc limit 8) h $$;
+
+
+-- ---------- Compass reliability: more free Groq models, smaller prompts, visible errors ----------
+update public.settings set value = '"openai/gpt-oss-120b,meta-llama/llama-4-scout-17b-16e-instruct,openai/gpt-oss-20b,llama-3.3-70b-versatile,llama-3.1-8b-instant,qwen/qwen3-32b"'
+  where key = 'groq_models' and value::text not like '%llama-3.1-8b-instant%';
+create table if not exists public.ai_errors (id bigserial primary key, at timestamptz default now(), detail text);
+alter table public.ai_errors enable row level security;
+revoke all on public.ai_errors from anon, authenticated;
+
+create or replace function public.admin_ai_errors(p jsonb default '{}'::jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m public.profiles := public._require(array['admin']);
+begin
+  return coalesce((select jsonb_agg(jsonb_build_object('at', at, 'detail', detail) order by id desc)
+    from (select * from public.ai_errors order by id desc limit 20) q), '[]'::jsonb);
+end $$;
 
 select public._apply_function_grants();
 

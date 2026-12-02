@@ -44,6 +44,8 @@ for prov in ["groq", "gemini"]:
     if prov == "gemini" and not t.get("ok") and ("high demand" in (t.get("errors") or "") or " 503 " in (t.get("errors") or "")):
         print("  warn gemini key accepted but Google reported temporary high demand; it will be used when available"); continue
     check(t.get("ok") or prov == "gemini", f"{prov} answers on its own (backup works)")
+errs = rpc(A, "admin_ai_errors")
+print("     recent Compass errors:", json.dumps(errs[:5])[:1500] if errs else "none")
 print("2. Student")
 S = login(f"ci-stu-{sfx}", st["temp_password"])
 try: rpc(S, "student_overview"); check(False, "forced password change enforced")
@@ -62,7 +64,10 @@ check(bool(up.get("id")), "file upload to storage works")
 t0 = time.time()
 r = rpc(S, "copilot_ask", {"module_id": "constellation.C1", "message": "What should my Idea Statement v0 include? Keep it short.", "upload_ids": [up["id"]]})
 print("     Compass replied via", r["provider"], f"in {time.time() - t0:.1f}s:\n       " + r["reply"][:400].replace("\n", "\n       "))
-check(r["provider"].startswith(("groq:", "gemini:")) and len(r["reply"]) > 40, "Compass answers with a real AI model")
+check(r.get("provider", "").startswith(("groq:", "gemini:")) and len(r.get("reply") or "") > 40, f"Compass answers with a real AI model {r.get('error','')}")
+for q in ["im a bit confused so intro me to research", "How do I turn a broad interest into a research question?", "What makes a research question answerable?"]:
+    r2 = rpc(S, "copilot_ask", {"message": q})
+    check(bool(r2.get("reply")), f"dashboard Compass answers: {q[:40]} via {r2.get('provider') or r2.get('error')}")
 sub = rpc(S, "submit_module", {"module_id": "constellation.C1", "body": "Idea Statement v0: I want to find out whether phone use after 11 pm shortens sleep. " * 2,
                                "disclosure": {"tools": ["Compass"], "honesty": True}, "file_ids": [up["id"]]})
 check(sub.get("ok"), "student submits C1")
