@@ -192,7 +192,7 @@ begin
     'files', coalesce((select jsonb_agg(jsonb_build_object('name', u.name, 'text', left(u.extracted_text, 8000)))
         from public.uploads u where u.owner_id = st.id and u.id::text in (select jsonb_array_elements_text(coalesce(upload_ids,'[]'::jsonb)))), '[]'::jsonb),
     'history', coalesce((select jsonb_agg(jsonb_build_object('role', role, 'content', content) order by id)
-        from (select * from public.copilot_messages where student_id = st.id and module_id is not distinct from md.id order by id desc limit 8) h), '[]'::jsonb));
+        from (select * from public.copilot_messages where student_id = st.id and not cleared and module_id is not distinct from md.id order by id desc limit 8) h), '[]'::jsonb));
 end $$;
 
 create or replace function public._copilot_prompt(ctx jsonb) returns text
@@ -268,6 +268,7 @@ declare groq text := (select value from public.app_secrets where key = 'groq_api
   gmodels text[] := string_to_array(replace(coalesce(public._setting('gemini_model') #>> '{}', 'gemini-2.5-flash'), ' ', ''), ',');
   model text; req jsonb; res jsonb; txt text; msgs jsonb; contents jsonb; errs text := ''; url text; st int; pass int;
 begin
+  if not coalesce((public._setting('gemini_enabled'))::boolean, false) then gem := null; end if;
   if coalesce((public._setting('ai_mock'))::boolean, false) then
     return jsonb_build_object('text', concat_ws(E'\n',
       '- (Test mode) Compass received your question: "' || left(message, 80) || '".',

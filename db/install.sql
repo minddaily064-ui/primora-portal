@@ -1206,7 +1206,7 @@ begin
     'files', coalesce((select jsonb_agg(jsonb_build_object('name', u.name, 'text', left(u.extracted_text, 8000)))
         from public.uploads u where u.owner_id = st.id and u.id::text in (select jsonb_array_elements_text(coalesce(upload_ids,'[]'::jsonb)))), '[]'::jsonb),
     'history', coalesce((select jsonb_agg(jsonb_build_object('role', role, 'content', content) order by id)
-        from (select * from public.copilot_messages where student_id = st.id and module_id is not distinct from md.id order by id desc limit 8) h), '[]'::jsonb));
+        from (select * from public.copilot_messages where student_id = st.id and not cleared and module_id is not distinct from md.id order by id desc limit 8) h), '[]'::jsonb));
 end $$;
 
 create or replace function public._copilot_prompt(ctx jsonb) returns text
@@ -1282,6 +1282,7 @@ declare groq text := (select value from public.app_secrets where key = 'groq_api
   gmodels text[] := string_to_array(replace(coalesce(public._setting('gemini_model') #>> '{}', 'gemini-2.5-flash'), ' ', ''), ',');
   model text; req jsonb; res jsonb; txt text; msgs jsonb; contents jsonb; errs text := ''; url text; st int; pass int;
 begin
+  if not coalesce((public._setting('gemini_enabled'))::boolean, false) then gem := null; end if;
   if coalesce((public._setting('ai_mock'))::boolean, false) then
     return jsonb_build_object('text', concat_ws(E'\n',
       '- (Test mode) Compass received your question: "' || left(message, 80) || '".',
@@ -1734,6 +1735,42 @@ end $$;
 
 select public._apply_function_grants();
 grant execute on function public.storage_can_admin(text) to authenticated;
+
+-- ---------- Compass chats clear when the student closes Compass (short project memory stays) ----------
+alter table public.copilot_messages add column if not exists cleared boolean not null default false;
+insert into public.settings(key, value) values ('gemini_enabled', 'false'::jsonb) on conflict (key) do nothing;
+
+create or replace function public.copilot_clear_chat(p jsonb default '{}'::jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m public.profiles := public._require(array['student']); n int;
+begin
+  -- rows stay (so the daily question limit still counts) but the text is wiped; safeguarding-flagged messages are kept for staff
+  with u as (update public.copilot_messages set content = '', cleared = true
+             where student_id = m.id and not cleared and jsonb_array_length(flags) = 0
+               and (coalesce(p->>'module_id','*') = '*' or module_id is not distinct from nullif(p->>'module_id','')) returning 1)
+  select count(*) into n from u;
+  return jsonb_build_object('ok', true, 'cleared', n);
+end $$;
+
+create or replace function public.copilot_history(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m public.profiles := public._require(array['student']);
+begin
+  return jsonb_build_object(
+    'messages', coalesce((select jsonb_agg(jsonb_build_object('role', role, 'content', content, 'created_at', created_at) order by id)
+      from (select * from public.copilot_messages where student_id = m.id and not cleared and module_id is not distinct from (p->>'module_id')
+            order by id desc limit 40) q), '[]'::jsonb),
+    'used_today', (select count(*) from public.copilot_messages where student_id = m.id and role = 'user' and created_at > date_trunc('day', now())),
+    'limit', public._setting('copilot_daily_limit'));
+end $$;
+
+-- Compass only sends recent un-cleared turns as conversation history
+create or replace function public._copilot_history_rows(sid uuid, mid text) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('role', role, 'content', content) order by id), '[]'::jsonb)
+  from (select * from public.copilot_messages where student_id = sid and not cleared and module_id is not distinct from mid order by id desc limit 8) h $$;
+
+select public._apply_function_grants();
 
 -- Run after schema.sql on Supabase: private bucket for student uploads + access policies.
 insert into storage.buckets (id, name, public, file_size_limit)

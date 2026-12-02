@@ -27,7 +27,10 @@ export function mountCompass(main, { moduleId = null, title = '', getUploads = (
         <span class="s-usage" data-usage title="Questions used today"></span>
         <button class="icon-btn" type="button" data-close aria-label="Close Compass">${icon('x')}</button>
       </header>
-      <p class="s-memnote">${icon('clock')}<span>Compass remembers your recent work to give better answers</span>
+      <div class="notice info s-clearnote">${icon('alert')}<div><strong>This chat is cleared when you close Compass.</strong> Download it to keep a copy, and use <em>Load saved chat</em> next time to continue. Compass keeps only a short memory of your project.
+        <div class="row" style="margin-top:.5rem"><button type="button" class="btn btn-ghost btn-sm" data-dl>${icon('download')} Download chat</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-load>${icon('upload')} Load saved chat</button><input type="file" accept=".txt,text/plain" data-load-file hidden></div></div></div>
+      <p class="s-memnote">${icon('clock')}<span>Compass remembers a short summary of your project</span>
         <span class="s-tip"><button type="button" class="s-tip-btn" aria-label="How Compass memory works" aria-describedby="compass-mem-tip">?</button>
         <span class="s-tip-txt" role="tooltip" id="compass-mem-tip">Compass keeps a short note of your last 15 steps, such as questions you asked, versions you submitted and reviewer decisions, so its advice stays consistent. Only Compass uses it, and older notes drop off automatically.</span></span></p>
       <details class="s-mem" data-mem hidden>
@@ -142,7 +145,38 @@ export function mountCompass(main, { moduleId = null, title = '', getUploads = (
     if (!loaded && !historyP) historyP = loadHistory().finally(() => { historyP = null; });
     setTimeout(() => input.focus(), 50);
   }
+  function chatText() {
+    const lines = [`Compass chat (${title || 'Primora Research'}), saved ${new Date().toLocaleString()}`, ''];
+    for (const m of messages) lines.push(`${m.role === 'user' ? 'ME' : 'COMPASS'}:`, String(m.content || ''), '');
+    return lines.join('\n');
+  }
+  function downloadChat() {
+    if (!messages.length) { toast('Nothing to download yet'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([chatText()], { type: 'text/plain' }));
+    a.download = `compass-chat-${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  host.querySelector('[data-dl]').addEventListener('click', downloadChat);
+  const loadFile = host.querySelector('[data-load-file]');
+  host.querySelector('[data-load]').addEventListener('click', () => loadFile.click());
+  loadFile.addEventListener('change', async () => {
+    const f = loadFile.files && loadFile.files[0]; loadFile.value = '';
+    if (!f) return;
+    const t = (await f.text()).trim();
+    input.value = `Here is my saved Compass chat from last time, so you know where we left off:\n${t.slice(-3200)}\n\nMy question now: `;
+    input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+    toast('Saved chat loaded. Add your question and send.', 'success');
+  });
+  async function clearChat() {
+    if (!messages.length) return;
+    messages = []; loaded = false; shown = 0;
+    try { await api.rpc('copilot_clear_chat', { module_id: moduleId }); } catch { /* best effort */ }
+  }
+  window.addEventListener('hashchange', () => clearChat(), { once: true });
+  window.addEventListener('pagehide', () => clearChat(), { once: true });
   function close() {
+    clearChat();
     host.classList.remove('is-open');
     fab.setAttribute('aria-expanded', 'false');
     document.body.classList.remove('s-compass-open');
