@@ -37,6 +37,11 @@ try:
     req("/auth/v1/signup", {"email": f"ci-hacker-{sfx}@{DOMAIN}", "password": "whatever123"}); check(False, "public sign-up is blocked")
 except RuntimeError: check(True, "public sign-up is blocked")
 
+for prov in ["groq", "gemini"]:
+    if not ai[prov]: print(f"     {prov}: no key set, skipped"); continue
+    t = rpc(A, "admin_test_ai", {"provider": prov})
+    print(f"     {prov} test:", t.get("provider"), (t.get("reply") or "")[:60], t.get("errors") or "")
+    check(t.get("ok"), f"{prov} answers on its own (backup works)")
 print("2. Student")
 S = login(f"ci-stu-{sfx}", st["temp_password"])
 try: rpc(S, "student_overview"); check(False, "forced password change enforced")

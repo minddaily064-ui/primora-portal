@@ -10,6 +10,12 @@ do $$ begin
 exception when others then raise notice 'http extension not available here (%): Compass will not reach the internet', sqlerrm; end $$;
 
 alter table public.profiles add column if not exists email text default '';
+update public.settings set value = '"gemini-2.5-flash,gemini-flash-latest,gemini-2.0-flash"' where key = 'gemini_model' and value = '"gemini-flash-latest"';
+-- When a free AI quota runs out (HTTP 429/5xx) that model is skipped for a while, so the next
+-- question goes straight to the next provider instead of waiting on a failing one.
+create table if not exists public.ai_cooldowns (ai_model text primary key, until timestamptz not null);
+alter table public.ai_cooldowns enable row level security;
+revoke all on public.ai_cooldowns from anon, authenticated;
 
 create table if not exists public.app_secrets (key text primary key, value text not null, updated_at timestamptz default now());
 alter table public.app_secrets enable row level security;
@@ -18,7 +24,7 @@ revoke all on public.app_secrets from anon, authenticated;
 insert into public.settings(key, value) values
   ('login_email_domain', '"users.primora.app"'::jsonb),
   ('groq_models', '"openai/gpt-oss-120b,openai/gpt-oss-20b,meta-llama/llama-4-scout-17b-16e-instruct"'::jsonb),
-  ('gemini_model', '"gemini-flash-latest"'::jsonb),
+  ('gemini_model', '"gemini-2.5-flash,gemini-flash-latest,gemini-2.0-flash"'::jsonb),
   ('ai_mock', 'false'::jsonb)
 on conflict (key) do nothing;
 
@@ -246,12 +252,18 @@ exception when others then
   return jsonb_build_object('status', 0, 'error', sqlerrm);
 end $$;
 
-create or replace function public._ai_complete(system_prompt text, history jsonb, message text) returns jsonb
+create or replace function public._ai_cool(model text, st int) returns void
+language sql security definer set search_path = public as $$
+  insert into public.ai_cooldowns values (model, now() + case when st = 429 then interval '2 minutes' else interval '30 seconds' end)
+  on conflict (ai_model) do update set until = excluded.until $$;
+
+create or replace function public._ai_complete(system_prompt text, history jsonb, message text, only_provider text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare groq text := (select value from public.app_secrets where key = 'groq_api_key');
   gem text := (select value from public.app_secrets where key = 'gemini_api_key');
   models text[] := string_to_array(replace(coalesce(public._setting('groq_models') #>> '{}', 'openai/gpt-oss-120b'), ' ', ''), ',');
-  model text; req jsonb; res jsonb; txt text; msgs jsonb; contents jsonb; errs text := '';
+  gmodels text[] := string_to_array(replace(coalesce(public._setting('gemini_model') #>> '{}', 'gemini-2.5-flash'), ' ', ''), ',');
+  model text; req jsonb; res jsonb; txt text; msgs jsonb; contents jsonb; errs text := ''; url text; st int; pass int;
 begin
   if coalesce((public._setting('ai_mock'))::boolean, false) then
     return jsonb_build_object('text', concat_ws(E'\n',
@@ -263,38 +275,51 @@ begin
   end if;
   msgs := jsonb_build_array(jsonb_build_object('role','system','content', system_prompt)) || coalesce(history,'[]'::jsonb)
           || jsonb_build_array(jsonb_build_object('role','user','content', message));
-  if groq is not null then
-    foreach model in array models loop
-      continue when model = '';
-      req := jsonb_build_object('model', model, 'messages', msgs, 'temperature', 0.4, 'max_tokens', 900);
-      if model like 'openai/gpt-oss%' then req := req || '{"reasoning_effort":"low"}'::jsonb; end if;
-      res := public._http_post_json('https://api.groq.com/openai/v1/chat/completions',
-               jsonb_build_object('Authorization', 'Bearer ' || groq), req);
-      if (res->>'status')::int = 200 then
-        begin txt := (res->>'body')::jsonb #>> '{choices,0,message,content}'; exception when others then txt := null; end;
-        if coalesce(trim(txt),'') <> '' then return jsonb_build_object('text', trim(txt), 'provider', 'groq:' || model); end if;
-      end if;
-      errs := errs || model || ' ' || coalesce(res->>'status','?') || ' ' || left(coalesce(res->>'error', res->>'body',''), 160) || '; ';
-    end loop;
-  end if;
-  if gem is not null then
-    select coalesce(jsonb_agg(jsonb_build_object('role', case when h->>'role' = 'assistant' then 'model' else 'user' end,
-           'parts', jsonb_build_array(jsonb_build_object('text', h->>'content')))), '[]'::jsonb)
-      into contents from jsonb_array_elements(coalesce(history,'[]'::jsonb)) h;
-    contents := contents || jsonb_build_array(jsonb_build_object('role','user','parts', jsonb_build_array(jsonb_build_object('text', message))));
-    model := coalesce(public._setting('gemini_model') #>> '{}', 'gemini-flash-latest');
-    res := public._http_post_json('https://generativelanguage.googleapis.com/v1beta/models/' || model || ':generateContent',
-             jsonb_build_object('x-goog-api-key', gem),
-             jsonb_build_object('systemInstruction', jsonb_build_object('parts', jsonb_build_array(jsonb_build_object('text', system_prompt))),
-               'contents', contents, 'generationConfig', jsonb_build_object('temperature', 0.4, 'maxOutputTokens', 900)));
-    if (res->>'status')::int = 200 then
-      begin
-        select string_agg(pt->>'text', '') into txt from jsonb_array_elements((res->>'body')::jsonb #> '{candidates,0,content,parts}') pt;
-      exception when others then txt := null; end;
-      if coalesce(trim(txt),'') <> '' then return jsonb_build_object('text', trim(txt), 'provider', 'gemini:' || model); end if;
+  select coalesce(jsonb_agg(jsonb_build_object('role', case when h->>'role' = 'assistant' then 'model' else 'user' end,
+         'parts', jsonb_build_array(jsonb_build_object('text', h->>'content')))), '[]'::jsonb)
+    into contents from jsonb_array_elements(coalesce(history,'[]'::jsonb)) h;
+  contents := contents || jsonb_build_array(jsonb_build_object('role','user','parts', jsonb_build_array(jsonb_build_object('text', message))));
+  -- pass 1 skips models that recently hit their free limit; pass 2 tries everything as a last resort
+  for pass in 1..2 loop
+    if groq is not null and coalesce(only_provider, 'groq') = 'groq' then
+      foreach model in array models loop
+        continue when model = '';
+        continue when pass = 1 and exists (select 1 from public.ai_cooldowns c where c.ai_model = 'groq:' || model and c.until > now());
+        req := jsonb_build_object('model', model, 'messages', msgs, 'temperature', 0.4, 'max_tokens', 900);
+        if model like 'openai/gpt-oss%' then req := req || '{"reasoning_effort":"low"}'::jsonb; end if;
+        res := public._http_post_json('https://api.groq.com/openai/v1/chat/completions', jsonb_build_object('Authorization', 'Bearer ' || groq), req);
+        st := coalesce((res->>'status')::int, 0);
+        if st = 200 then
+          begin txt := (res->>'body')::jsonb #>> '{choices,0,message,content}'; exception when others then txt := null; end;
+          if coalesce(trim(txt),'') <> '' then return jsonb_build_object('text', trim(txt), 'provider', 'groq:' || model); end if;
+        end if;
+        if st = 429 or st >= 500 or st = 0 then perform public._ai_cool('groq:' || model, st); end if;
+        errs := errs || model || ' ' || st || ' ' || left(coalesce(res->>'error', res->>'body',''), 160) || '; ';
+      end loop;
     end if;
-    errs := errs || 'gemini ' || coalesce(res->>'status','?') || ' ' || left(coalesce(res->>'error', res->>'body',''), 160);
-  end if;
+    if gem is not null and coalesce(only_provider, 'gemini') = 'gemini' then
+      foreach model in array gmodels loop
+        continue when model = '';
+        continue when pass = 1 and exists (select 1 from public.ai_cooldowns c where c.ai_model = 'gemini:' || model and c.until > now());
+        -- AI Studio keys (AIza...) use the Gemini API; Vertex AI express keys (AQ....) use aiplatform
+        url := case when gem like 'AIza%' then 'https://generativelanguage.googleapis.com/v1beta/models/' || model || ':generateContent'
+                    else 'https://aiplatform.googleapis.com/v1/publishers/google/models/' || model || ':generateContent' end;
+        res := public._http_post_json(url, jsonb_build_object('x-goog-api-key', gem),
+                 jsonb_build_object('systemInstruction', jsonb_build_object('parts', jsonb_build_array(jsonb_build_object('text', system_prompt))),
+                   'contents', contents, 'generationConfig', jsonb_build_object('temperature', 0.4, 'maxOutputTokens', 1200)));
+        st := coalesce((res->>'status')::int, 0);
+        if st = 200 then
+          begin
+            select string_agg(pt->>'text', '') into txt from jsonb_array_elements((res->>'body')::jsonb #> '{candidates,0,content,parts}') pt;
+          exception when others then txt := null; end;
+          if coalesce(trim(txt),'') <> '' then return jsonb_build_object('text', trim(txt), 'provider', 'gemini:' || model); end if;
+        end if;
+        if st = 429 or st >= 500 or st = 0 then perform public._ai_cool('gemini:' || model, st); end if;
+        errs := errs || 'gemini ' || model || ' ' || st || ' ' || left(coalesce(res->>'error', res->>'body',''), 200) || '; ';
+      end loop;
+    end if;
+    exit when errs = '' ;
+  end loop;
   return jsonb_build_object('text', null, 'errors', case when groq is null and gem is null then 'no AI key set' else errs end);
 end $$;
 
@@ -334,7 +359,7 @@ create or replace function public.admin_test_ai(p jsonb default '{}'::jsonb) ret
 language plpgsql security definer set search_path = public as $$
 declare m public.profiles := public._require(array['admin']); res jsonb;
 begin
-  res := public._ai_complete('You are a test. Reply with exactly: Compass is working.', '[]'::jsonb, 'Say it.');
+  res := public._ai_complete('You are a test. Reply with exactly: Compass is working.', '[]'::jsonb, 'Say it.', nullif(p->>'provider',''));
   return jsonb_build_object('ok', res->>'text' is not null, 'reply', res->>'text', 'provider', res->>'provider', 'errors', res->>'errors');
 end $$;
 
