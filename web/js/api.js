@@ -4,6 +4,8 @@ const BASE = (CFG.SUPABASE_URL || '').replace(/\/$/, '');
 const ANON = CFG.SUPABASE_ANON_KEY || '';
 const DOMAIN = CFG.LOGIN_EMAIL_DOMAIN || 'users.primora.app';
 const KEY = 'primora.session';
+// New Supabase keys (sb_publishable_...) are not JWTs and must not be sent as a Bearer token.
+const ANON_IS_JWT = ANON.split('.').length === 3;
 
 let session = null;
 try { session = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { session = null; }
@@ -61,7 +63,8 @@ async function authed(url, opts = {}, retry = true) {
   let res;
   try {
     const t = await token();
-    res = await fetch(url, { ...opts, headers: { apikey: ANON, Authorization: `Bearer ${t || ANON}`, ...(opts.headers || {}) } });
+    const auth = t ? { Authorization: `Bearer ${t}` } : (ANON_IS_JWT ? { Authorization: `Bearer ${ANON}` } : {});
+    res = await fetch(url, { ...opts, headers: { apikey: ANON, ...auth, ...(opts.headers || {}) } });
   } catch (e) {
     if (e instanceof ApiError) throw e;
     throw new ApiError('Cannot reach the server. Check your internet connection.', 0);

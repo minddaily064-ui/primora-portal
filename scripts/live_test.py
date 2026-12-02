@@ -13,8 +13,9 @@ def check(ok, label):
 
 def req(path, body=None, token=None, method="POST", raw=None, ctype="application/json"):
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-    r = urllib.request.Request(BASE + path, data=data, method=method, headers={
-        "apikey": ANON, "Authorization": "Bearer " + (token or ANON), "Content-Type": ctype})
+    hdr = {"apikey": ANON, "Content-Type": ctype}
+    if token or ANON.count(".") == 2: hdr["Authorization"] = "Bearer " + (token or ANON)
+    r = urllib.request.Request(BASE + path, data=data, method=method, headers=hdr)
     try:
         with urllib.request.urlopen(r, timeout=90) as resp:
             t = resp.read(); return json.loads(t) if t and resp.headers.get_content_type() == "application/json" else t

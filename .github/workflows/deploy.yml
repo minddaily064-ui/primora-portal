@@ -39,13 +39,15 @@ jobs:
       - name: Work out the public API key
         id: keys
         run: |
-          if [ -n "${SUPABASE_ANON_KEY:-}" ]; then ANON="$SUPABASE_ANON_KEY"; else
+          FILEKEY=$(jq -r '.SUPABASE_ANON_KEY // empty' deploy/public-config.json 2>/dev/null || true)
+          if [ -n "${SUPABASE_ANON_KEY:-}" ]; then ANON="$SUPABASE_ANON_KEY"; elif [ -n "$FILEKEY" ]; then ANON="$FILEKEY"; else
             SECRET=$(psql "$PGCONN" -Atc "select coalesce(current_setting('app.settings.jwt_secret', true), '')")
             if [ -z "$SECRET" ]; then echo "::error::Need the anon key: add repository secret SUPABASE_ANON_KEY"; exit 1; fi
             ANON=$(SECRET="$SECRET" python3 scripts/mint_anon.py)
           fi
+          AUTH=(); case "$ANON" in *.*.*) AUTH=(-H "Authorization: Bearer $ANON");; esac
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://$PROJECT_REF.supabase.co/rest/v1/rpc/ping" \
-            -H "apikey: $ANON" -H "Authorization: Bearer $ANON" -H "Content-Type: application/json" -d '{"p":{}}')
+            -H "apikey: $ANON" "${AUTH[@]}" -H "Content-Type: application/json" -d '{"p":{}}')
           echo "API ping status: $code"; [ "$code" = "200" ] || { echo "::error::The API key did not work ($code)"; exit 1; }
           echo "anon=$ANON" >> $GITHUB_OUTPUT
 
