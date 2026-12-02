@@ -11,9 +11,7 @@ permissions:
   id-token: write
 concurrency: { group: deploy, cancel-in-progress: false }
 env:
-  PROJECT_REF: ${{ secrets.PROJECT_REF }}
-  DB_REGION: ${{ secrets.DB_REGION }}
-  PGPASSWORD: ${{ secrets.DB_PASSWORD }}
+  DEPLOY_CONFIG: ${{ secrets.DEPLOY_CONFIG }}
 jobs:
   database:
     runs-on: ubuntu-latest
@@ -21,6 +19,8 @@ jobs:
       anon: ${{ steps.keys.outputs.anon }}
     steps:
       - uses: actions/checkout@v4
+      - name: Load settings
+        run: ./scripts/load_config.sh
       - name: Find the database connection
         run: |
           sudo apt-get -qq install -y postgresql-client >/dev/null 2>&1 || true
@@ -32,22 +32,14 @@ jobs:
       - name: Install or update the database
         run: psql "$PGCONN" -q -v ON_ERROR_STOP=1 -f db/install.sql 2>&1 | grep -v NOTICE | tail -20
       - name: Create the first admin and store AI keys
-        env:
-          ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
-          ADMIN_FULL_NAME: ${{ secrets.ADMIN_FULL_NAME }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           psql "$PGCONN" -q -v ON_ERROR_STOP=1 \
             -v u="${ADMIN_USERNAME:-admin}" -v n="${ADMIN_FULL_NAME:-Admin}" -v pw="$ADMIN_PASSWORD" \
             -v groq="$GROQ_API_KEY" -v gem="$GEMINI_API_KEY" -f scripts/bootstrap.sql
       - name: Work out the public API key
         id: keys
-        env:
-          ANON_SECRET: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          if [ -n "$ANON_SECRET" ]; then ANON="$ANON_SECRET"; else
+          if [ -n "${SUPABASE_ANON_KEY:-}" ]; then ANON="$SUPABASE_ANON_KEY"; else
             SECRET=$(psql "$PGCONN" -Atc "select coalesce(current_setting('app.settings.jwt_secret', true), '')")
             if [ -z "$SECRET" ]; then echo "::error::Need the anon key: add repository secret SUPABASE_ANON_KEY"; exit 1; fi
             ANON=$(SECRET="$SECRET" python3 scripts/mint_anon.py)
@@ -63,6 +55,8 @@ jobs:
     environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
     steps:
       - uses: actions/checkout@v4
+      - name: Load settings
+        run: ./scripts/load_config.sh
       - name: Write config.js
         run: |
           cat > web/config.js <<CFG
@@ -80,13 +74,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Load settings
+        run: ./scripts/load_config.sh
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - name: Test the live portal
         env:
           ANON: ${{ needs.database.outputs.anon }}
-          ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
           SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: |
           pip -q install playwright && python -m playwright install --with-deps chromium >/dev/null
