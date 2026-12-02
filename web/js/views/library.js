@@ -1,6 +1,7 @@
 // Library: program guide, worksheet, integrity rules, resource library (and staff-only pages).
 import { api } from '../api.js';
-import { esc, icon, enhanceContent, emptyState } from '../ui.js';
+import { esc, icon, emptyState } from '../ui.js';
+import { mountReader } from '../reader.js';
 
 export function register({ route }) {
   route('/library', { title: 'Library' }, async (main) => {
@@ -14,7 +15,7 @@ export function register({ route }) {
   route('/library/:slug', { title: 'Library' }, async (main, ctx) => {
     const page = await api.rpc('get_page', { slug: ctx.params.slug });
     main.innerHTML = `<a class="back" href="#/library">${icon('chevron-left')} Library</a>
-      <article class="prose card pad-lg"><h1>${esc(page.title)}</h1>${page.html}</article>`;
-    enhanceContent(main);
+      <article class="card pad-lg lib-page"><h1>${esc(page.title)}</h1><div data-reader></div></article>`;
+    mountReader(main.querySelector('[data-reader]'), page.html);
   });
 }

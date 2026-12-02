@@ -7,11 +7,18 @@ import {
 import { lineDiff, diffStats, renderDiff } from './diff.js';
 import { mountRubric, clearDraft, levelLabels } from './rubric.js';
 import { openModuleContent } from './student.js';
+import { maybeDecompress, displayName, originalMime } from '../../compress.js';
 
 const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 // Only types that cannot run script may be opened in a tab. The mime comes from the student, and a blob: URL
 // runs in the portal's origin, so text/html or image/svg+xml would be stored XSS against staff.
 const PREVIEWABLE = /^(image\/(png|jpe?g|gif|webp|avif)|text\/plain|application\/pdf)$/i;
+// A .gz upload is the student's original file, gzipped by the portal: judge it by the original's type.
+// Plain-text formats (csv, markdown) open as text/plain, which never runs script.
+const viewMime = (f) => {
+  const m = /\.gz$/i.test(f.path || f.name || '') ? originalMime(displayName(f.name), '') : String(f.mime || '').toLowerCase();
+  return /^text\/(csv|markdown)$/.test(m) ? 'text/plain' : m;
+};
 
 function disclosureHtml(dis) {
   const entries = Object.entries(dis || {}).filter(([k]) => k !== 'honesty');
@@ -112,8 +119,8 @@ export async function renderGrade(main, ctx, go) {
         <div class="rv-doc-body" data-body tabindex="0" aria-label="Submission text"></div>
         <div data-vreview></div>
         ${d.files.length ? `<div class="rv-files"><div class="rv-label">${icon('paperclip')} Attached files</div>${d.files.map((f, i) => `
-          <div class="rv-file"><span class="rv-file-ico">${icon('file')}</span><div class="rv-file-txt"><div class="rv-file-name">${esc(f.name)}</div><div class="small muted">${esc(fmtSize(Number(f.size) || 0))}${f.mime ? ' · ' + esc(f.mime) : ''}</div></div>
-            ${PREVIEWABLE.test(f.mime || '') ? `<button class="btn btn-ghost btn-sm" data-open="${i}">${icon('eye')} Open</button>` : ''}
+          <div class="rv-file"><span class="rv-file-ico">${icon('file')}</span><div class="rv-file-txt"><div class="rv-file-name">${esc(displayName(f.name))}</div><div class="small muted">${esc(fmtSize(Number(f.size) || 0))}${/\.gz$/i.test(f.path || '') ? ' · compressed, opens as the original' : f.mime ? ' · ' + esc(f.mime) : ''}</div></div>
+            ${PREVIEWABLE.test(viewMime(f)) ? `<button class="btn btn-ghost btn-sm" data-open="${i}">${icon('eye')} Open</button>` : ''}
             <button class="btn btn-ghost btn-sm" data-dl="${i}">${icon('download')} Download</button></div>`).join('')}</div>` : ''}
       </section>
 
@@ -201,17 +208,18 @@ export async function renderGrade(main, ctx, go) {
     const fb = e.target.closest('[data-dl], [data-open]');
     if (fb) {
       const f = d.files[Number(fb.dataset.dl ?? fb.dataset.open)];
-      const opening = fb.dataset.open !== undefined && PREVIEWABLE.test(f.mime || '');
+      const vm = viewMime(f);
+      const opening = fb.dataset.open !== undefined && PREVIEWABLE.test(vm);
       const win = opening ? window.open('', '_blank') : null;
       if (win) win.opener = null;
       fb.disabled = true;
       try {
-        const blob = await api.download(f.path);
+        const blob = await maybeDecompress(await api.download(f.path), f.path, opening ? vm : '');
         // inline: an allowlisted safe type; download: always opaque bytes, never rendered by the browser
-        const url = URL.createObjectURL(new Blob([blob], { type: opening ? f.mime.toLowerCase() : 'application/octet-stream' }));
+        const url = URL.createObjectURL(new Blob([blob], { type: opening ? vm : 'application/octet-stream' }));
         if (opening && win) { win.location.href = url; }
         else {
-          const a = document.createElement('a'); a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+          const a = document.createElement('a'); a.href = url; a.download = displayName(f.name); document.body.appendChild(a); a.click(); a.remove();
         }
         setTimeout(() => URL.revokeObjectURL(url), 60000);
       } catch (err) { if (win) win.close(); toast(err.message || 'Could not open this file.', 'error'); }
@@ -230,6 +238,20 @@ export async function renderGrade(main, ctx, go) {
       <div class="rv-panel-foot">${queue.length ? `<a class="btn btn-primary btn-block" href="#/review/submission/${esc(queue[0].submission_id)}">Next in queue ${icon('chevron-right')}</a>` : '<a class="btn btn-ghost btn-block" href="#/review">Back to the queue</a>'}</div></div></div>`;
     return;
   }
+
+  // Phones: a sticky bar keeps "Submit review" one tap away while reading the submission above the rubric.
+  const bar = document.createElement('div');
+  bar.className = 'rv-mbar';
+  bar.innerHTML = `<button type="button" class="btn btn-ghost" data-mbar-rubric>${icon('chevron-down')} Rubric</button><button type="button" class="btn btn-primary" data-mbar-submit>${icon('send')} Submit review</button>`;
+  main.appendChild(bar);
+  main.classList.add('has-mbar');
+  bar.addEventListener('click', (e) => {
+    if (e.target.closest('[data-mbar-rubric]')) right.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (e.target.closest('[data-mbar-submit]')) {
+      const b = right.querySelector('[data-submit]');
+      if (b) { b.click(); setTimeout(() => { const pr = right.querySelector('.rv-problems'); if (pr) pr.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); }
+    }
+  });
 
   mountRubric(right, {
     submissionId: sub.id, module: mod,

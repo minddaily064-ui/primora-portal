@@ -3,3 +3,4 @@ dev/.storage*
 tests/shots/
 __pycache__/
 *.pyc
+db/seed_content.sql

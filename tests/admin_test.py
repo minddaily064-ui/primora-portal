@@ -44,6 +44,14 @@ def login(pg, user, pw):
     pg.goto(B + "/#/login"); pg.wait_for_selector("#login")
     pg.fill("#username", user); pg.fill("#password", pw); pg.click("#login button[type=submit]")
 
+def skip_phrase(pg):
+    """The forced password change is followed by the one-time recovery code step."""
+    try: pg.wait_for_selector("[data-rc-done], .topbar .mainnav", timeout=8000)
+    except Exception: return
+    if pg.locator("[data-rc-done]").count():
+        if pg.locator("[data-rc-saved]").count(): pg.check("[data-rc-saved]")
+        pg.click("[data-rc-done]")
+
 def cred_password(pg):
     m = pg.locator(".adm-cred-modal")
     expect(m).to_be_visible()
@@ -129,13 +137,14 @@ with sync_playwright() as p:
     S.wait_for_selector("#pw1")
     assert "#/account/password" in S.url
     S.fill("#pw1", "aanya-new-pass-1"); S.fill("#pw2", "aanya-new-pass-1"); S.click("#pw button[type=submit]")
+    skip_phrase(S)
     S.wait_for_function("location.hash.startsWith('#/student')")
     ok("forced change-password screen, then #/student")
     sctx.close()
 
     print("4. forgot password -> admin overview -> reset -> login")
     fctx, F = new_page(browser)
-    F.goto(B + "/#/forgot"); F.fill("#username", stu_user); F.click("#forgot button")
+    F.goto(B + "/#/forgot"); F.click("[data-opt=admin]"); F.fill("#username", stu_user); F.click("#forgot button")
     F.wait_for_selector(".notice:not([hidden])")
     fctx.close()
     nav(A, "admin"); A.wait_for_selector("[data-resets]")
@@ -151,6 +160,7 @@ with sync_playwright() as p:
     sctx, S = new_page(browser)
     login(S, stu_user, new_pw); S.wait_for_selector("#pw1")
     S.fill("#pw1", "aanya-pass-123"); S.fill("#pw2", "aanya-pass-123"); S.click("#pw button[type=submit]")
+    skip_phrase(S)
     S.wait_for_function("location.hash.startsWith('#/student')")
     sctx.close()
     ok("signed in with the new temp password")
@@ -393,6 +403,13 @@ with sync_playwright() as p:
     shot(A, "settings")
     ok("settings saved; audit filter")
 
+    print("11b. people email column and storage page")
+    nav(A, "admin/users"); A.wait_for_selector(".adm-people-table")
+    assert A.locator(".adm-people-table th", has_text="Email").count() == 1
+    A.click(".mainnav a:has-text('Storage')"); A.wait_for_selector("[data-meter=database]")
+    expect(A.locator(".adm-free-note")).to_contain_text("1 GB of files")
+    ok("email column; storage page reachable from nav")
+
     print("12. responsive screenshots")
     mctx, M = new_page(browser, 390, 844)
     login(M, "admin", "admin-pass-123"); M.wait_for_selector(".adm-stats")
@@ -403,6 +420,11 @@ with sync_playwright() as p:
     M.locator(".adm-sec").first.locator("[data-toggle]").click(); shot(M, "m_editor")
     M.goto(B + "/#/admin/safeguarding"); M.wait_for_selector(".adm-guide"); shot(M, "m_safeguarding")
     M.goto(B + "/#/admin/settings"); M.wait_for_selector(".adm-audit"); shot(M, "m_settings")
+    M.goto(B + "/#/admin/storage"); M.wait_for_selector("[data-meter=files]"); shot(M, "m_storage")
+    for r in ["admin", "admin/users", "admin/storage"]:
+        M.goto(B + "/#/" + r); M.wait_for_selector(".page-head")
+        sw = M.evaluate("document.documentElement.scrollWidth"); assert sw <= 391, f"{r} horizontal overflow {sw}"
+    M.click(".nav-toggle"); expect(M.locator(".mainnav a", has_text="Storage")).to_be_visible(); shot(M, "m_nav", full=False)
     mctx.close()
     ok("mobile screenshots")
     browser.close()

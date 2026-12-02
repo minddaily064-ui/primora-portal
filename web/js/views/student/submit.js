@@ -2,6 +2,7 @@
 import { api } from '../../api.js';
 import { esc, icon, toast, confirmDialog, busy, fmtDate, debounce } from '../../ui.js';
 import { extractText } from '../../extract.js';
+import { compressFile, maybeDecompress, displayName } from '../../compress.js';
 import { store, wordCount, fmtTime, fmtSize, plural, isConditional } from './common.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -75,16 +76,16 @@ function eligibility(M) {
   const st = M.status;
   const mods = (M.ov && M.ov.modules) || [];
   const idx = mods.findIndex((m) => m.id === M.id);
-  const waiting = idx > 0 ? mods.slice(0, idx).filter((m) => m.kind !== 'info' && m.status !== 'passed') : [];
-  if (st === 'submitted') return { ok: false, readonly: true, kind: 'info', title: 'Under review',
-    text: 'Your work is with your reviewer. You will see their feedback here, and if they ask for changes you can revise and submit again.' };
-  if (st === 'passed') return { ok: false, readonly: true, kind: 'success', title: 'Passed',
-    text: 'This module has passed review. Your submission and feedback are saved in the Feedback tab.' };
+  const waiting = idx > 0 ? mods.slice(0, idx).filter((m) => m.kind !== 'info' && !['submitted', 'returned', 'passed'].includes(m.status)) : [];
+  if (st === 'submitted') return { ok: false, readonly: true, kind: 'success', title: 'Submitted. Your reviewer will award stars later. You can start the next module now',
+    text: 'You do not need to wait for your stars. If your reviewer asks for changes, you will see their feedback here and can revise.' };
+  if (st === 'passed') return { ok: false, readonly: true, kind: 'success', title: 'Stars awarded',
+    text: 'Your reviewer has awarded stars for this module. Your submission and feedback are saved in the Feedback tab.' };
   if (st === 'locked_out' || M.attempts >= M.maxAttempts) return { ok: false, readonly: true, kind: 'danger', title: 'No attempts left',
     text: `You have used all ${M.maxAttempts} attempts for this module. Please talk to your reviewer or an admin about the next step.` };
-  if (!M.data.state.can_submit) return { ok: false, readonly: false, kind: 'warn', title: 'You can submit once earlier modules pass',
-    text: `Write and save your draft now. Submitting opens when every earlier module has passed review.${waiting.length
-      ? ` Waiting on: ${waiting.map((m) => `${m.code} (${m.status === 'submitted' ? 'under review' : m.status === 'returned' ? 'revise and resubmit' : 'not submitted'})`).join(', ')}.` : ''}` };
+  if (!M.data.state.can_submit) return { ok: false, readonly: false, kind: 'warn', title: 'Submit the module before this one first',
+    text: `Write and save your draft now. You can submit this module as soon as the one before it is submitted. It does not need its stars yet.${waiting.length
+      ? ` Still to submit: ${waiting.map((m) => m.code).join(', ')}.` : ''}` };
   return { ok: true, readonly: false };
 }
 
@@ -175,9 +176,9 @@ export function renderSubmit(pane, M) {
   const detached = new Set(store.get('detach.' + M.id, []));
 
   pane.innerHTML = `<div class="s-submit">
-    ${el.ok ? '' : `<div class="notice ${el.kind === 'success' ? '' : el.kind} s-elig">${icon(el.kind === 'success' ? 'check' : el.kind === 'info' ? 'clock' : el.kind === 'warn' ? 'lock' : 'alert')}
+    ${M.status === 'submitted' ? successPanel(M) : el.ok ? '' : `<div class="notice ${el.kind === 'success' ? '' : el.kind} s-elig">${icon(el.kind === 'success' ? 'check' : el.kind === 'info' ? 'clock' : el.kind === 'warn' ? 'lock' : 'alert')}
       <div><strong>${esc(el.title)}</strong><p>${esc(el.text)}</p>
-      ${M.status === 'submitted' || M.status === 'passed' ? nextUnlocked(M) : ''}</div></div>`}
+      ${M.status === 'passed' ? nextUnlocked(M) : ''}</div></div>`}
     ${isConditional(M) ? `<div class="notice warn s-elig">${icon('flag')}<div><strong>Conditional pass: one fix needed</strong>
       <p>You nearly passed this gate. Read the feedback to see the one fix your reviewer asked for, add it to your work below, then submit again. This does not use up an attempt. You can already start reading the next module.</p>
       <button type="button" class="btn btn-ghost btn-sm" data-goto="feedback">${icon('inbox')} Read feedback</button></div></div>` : ''}
@@ -209,7 +210,7 @@ export function renderSubmit(pane, M) {
     <div class="card s-submit-bar" ${ro ? 'hidden' : ''}>
       <div class="s-submit-info">
         <strong>${el.ok ? `Attempt ${M.attempts + 1} of ${M.maxAttempts}` : esc(el.title)}</strong>
-        <span class="small muted" data-submit-why>${el.ok ? 'When you submit, your reviewer is notified and the next module unlocks for reading.' : esc(shortWhy(M, el))}</span>
+        <span class="small muted" data-submit-why>${el.ok ? 'Your reviewer is notified and you can go straight on to the next module. Stars come later.' : esc(shortWhy(M, el))}</span>
         <ul class="s-errs" data-errs hidden></ul>
       </div>
       <button type="button" class="btn btn-primary s-submit-btn" data-submit ${el.ok ? '' : 'disabled'}>${icon('send')} Submit for review</button>
@@ -264,8 +265,8 @@ export function renderSubmit(pane, M) {
     listEl.innerHTML = M.uploads.map((u) => `<div class="s-upl" data-id="${esc(u.id)}">
       <span class="s-upl-ico">${icon('file')}</span>
       <div class="s-upl-main">
-        <button type="button" class="s-upl-name" data-open title="Open ${esc(u.name)}">${esc(u.name)}</button>
-        <span class="s-upl-meta">${fmtSize(u.size || 0)} · ${fmtDate(u.created_at)}${u.has_text ? ` · <span class="s-upl-ok">${icon('check')} Text readable</span>` : ''}${inSubmission.has(u.id) ? ' · In a submission' : ''}</span>
+        <button type="button" class="s-upl-name" data-open title="Download ${esc(displayName(u.name))}">${esc(displayName(u.name))}</button>
+        <span class="s-upl-meta">${u.original_size && u.original_size > u.size ? `<span class="s-upl-zip" title="Compressed to save space">Compressed ${fmtSize(u.original_size)} to ${fmtSize(u.size)}</span>` : fmtSize(u.size || 0)} · ${fmtDate(u.created_at)}${u.has_text ? ` · <span class="s-upl-ok">${icon('check')} Text readable</span>` : ''}${inSubmission.has(u.id) ? ' · In a submission' : ''}</span>
       </div>
       <label class="s-attach" title="Attach to this submission"><input type="checkbox" data-attach ${detached.has(u.id) ? '' : 'checked'} ${ro ? 'disabled' : ''}><span>Attach</span></label>
       ${ro || inSubmission.has(u.id) ? '' : `<button type="button" class="icon-btn s-upl-del" data-del aria-label="Delete ${esc(u.name)}">${icon('trash')}</button>`}
@@ -283,15 +284,16 @@ export function renderSubmit(pane, M) {
     const u = M.uploads.find((x) => x.id === row.dataset.id); if (!u) return;
     if (e.target.closest('[data-open]')) {
       try {
-        const blob = await api.download(u.path);
+        const raw = await api.download(u.path);
+        const blob = await maybeDecompress(raw, u.path, u.mime);
         const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' })); // download only, never render
-        const a = document.createElement('a'); a.href = url; a.download = u.name; document.body.appendChild(a); a.click(); a.remove();
+        const a = document.createElement('a'); a.href = url; a.download = displayName(u.name); document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
       } catch (err) { toast(err.message, 'error'); }
     }
     const del = e.target.closest('[data-del]');
     if (del) {
-      if (!(await confirmDialog(`Delete "${u.name}"? This cannot be undone.`, { title: 'Delete file', ok: 'Delete', danger: true }))) return;
+      if (!(await confirmDialog(`Delete "${displayName(u.name)}"? This cannot be undone.`, { title: 'Delete file', ok: 'Delete', danger: true }))) return;
       try {
         await busy(del, async () => {
           const r = await api.rpc('delete_upload', { id: u.id });
@@ -325,30 +327,60 @@ export function renderSubmit(pane, M) {
     const ok = await confirmDialog(`Submit ${M.mod.code} for review with ${plural(wordCount(d.body), 'word')} and ${plural(files.length, 'file')}? This uses attempt ${M.attempts + 1} of ${M.maxAttempts}, and you cannot edit it while it is being reviewed.`,
       { title: `Submit ${M.mod.code}?`, ok: 'Submit for review' });
     if (!ok) return;
+    const old = btn.innerHTML; btn.disabled = true;
+    btn.innerHTML = `<span class="spinner sm"></span> Submitting...`;
     try {
-      await busy(btn, async () => {
-        await d.flush();
-        await api.rpc('submit_module', { module_id: M.id, body: d.body, disclosure: { ...d.disclosure, honesty: true }, file_ids: files });
-      });
-    } catch { return; }
-    toast(`${M.mod.code} submitted. Your reviewer has been notified.`, 'success');
+      await d.flush();
+      await api.rpc('submit_module', { module_id: M.id, body: d.body, disclosure: { ...d.disclosure, honesty: true }, file_ids: files });
+    } catch (e) {
+      btn.disabled = false; btn.innerHTML = old;
+      toast(friendlySubmitError(e), 'error', 8000);
+      if (/already|passed|waiting/i.test(e.message || '')) await M.reload('submit');
+      return;
+    }
+    toast(`${M.mod.code} submitted. Your reviewer will award stars later.`, 'success');
+    M.justSubmitted = true;
     await M.reload('submit');
     window.scrollTo(0, 0);
   });
+}
+
+// Database messages written for an older rule ("has passed") get a clear, current explanation.
+export function friendlySubmitError(e) {
+  const m = String((e && e.message) || e || '');
+  if (/already passed/i.test(m)) return 'This module already has its stars, so there is nothing more to submit here. You can carry on with the next module.';
+  if (/already waiting/i.test(m)) return 'You already submitted this module. Your reviewer will award stars later. You can start the next module now.';
+  if (/earlier module|passed|locked/i.test(m)) return 'Submit the module before this one first. It does not need its stars yet: as soon as it is submitted, you can submit this one.';
+  return m || 'Could not submit. Please try again.';
 }
 
 function shortWhy(M, el) {
   if (M.status === 'submitted') return 'You can submit again only if your reviewer asks for a revision.';
   if (M.status === 'passed') return 'Nothing more to submit here.';
   if (el.kind === 'danger') return 'Talk to your reviewer about the next step.';
-  return 'Keep drafting. The button turns on when every earlier module has passed.';
+  return 'Keep drafting. The button turns on as soon as the module before this one is submitted.';
+}
+
+function successPanel(M) {
+  const fresh = !!M.justSubmitted; M.justSubmitted = false;
+  return `<section class="card s-done ${fresh ? 'is-fresh' : ''}" role="status" data-success>
+    <span class="s-done-ico">${icon('check')}</span>
+    <div class="s-done-main">
+      <h2>Submitted. Your reviewer will award stars later. You can start the next module now</h2>
+      <p class="muted">You do not need to wait for your stars. If your reviewer asks for changes, their feedback will appear in the Feedback tab and you can revise.</p>
+      <div class="s-done-actions">${nextUnlocked(M)}<button type="button" class="btn btn-ghost" data-goto="feedback">${icon('inbox')} Feedback</button></div>
+    </div>
+  </section>`;
 }
 
 function nextUnlocked(M) {
   const mods = (M.ov && M.ov.modules) || [];
   const idx = mods.findIndex((m) => m.id === M.id);
-  const nxt = idx >= 0 ? mods.slice(idx + 1).find((m) => m.can_view && m.status !== 'passed') : null;
-  return nxt ? `<a class="btn btn-ghost btn-sm" href="#/student/module/${encodeURIComponent(nxt.id)}">Start reading ${esc(nxt.code)} ${icon('chevron-right')}</a>` : '';
+  const nxt = idx >= 0 ? mods.slice(idx + 1).find((m) => m.can_view && !['passed', 'submitted'].includes(m.status)) : null;
+  if (!nxt) return `<a class="btn btn-primary s-continue" href="#/student">${icon('home')} <span>Back to your journey</span></a>`;
+  const label = nxt.kind === 'info' ? nxt.title : `${nxt.code} · ${nxt.title}`;
+  return `<a class="btn btn-primary s-continue" data-continue href="#/student/module/${encodeURIComponent(nxt.id)}">
+    <span class="s-continue-text"><small>Continue to</small><span>${esc(label)}</span></span>${icon('chevron-right')}</a>`;
 }
 
 function safeName(name) {
@@ -366,11 +398,19 @@ async function uploadFiles(M, files, listEl, renderUploads) {
     const empty = listEl.querySelector('.s-upl-empty'); if (empty) empty.remove();
     listEl.prepend(tmp);
     try {
-      const path = `${M.ctx.session.profile.id}/${M.id}/${crypto.randomUUID()}-${safeName(file.name)}`;
-      const [text] = await Promise.all([extractText(file).catch(() => ''), api.upload(path, file)]);
-      const r = await api.rpc('register_upload', { module_id: M.id, name: file.name.slice(0, 200), size: file.size, mime: file.type || '', path, extracted_text: text || '' });
-      M.uploads.unshift({ id: r.id, name: file.name, size: file.size, mime: file.type, path, has_text: !!(text && text.trim()), created_at: new Date().toISOString() });
-      toast(`Uploaded "${file.name}"`, 'success');
+      // read the text from the ORIGINAL file, then compress for storage
+      const text = await extractText(file).catch(() => '');
+      tmp.querySelector('.s-upl-meta').textContent = `Compressing ${fmtSize(file.size)}...`;
+      const c = await compressFile(file);
+      const size = c.blob.size;
+      tmp.querySelector('.s-upl-meta').textContent = c.compressed ? `Uploading ${fmtSize(size)} (was ${fmtSize(file.size)})...` : `Uploading ${fmtSize(size)}...`;
+      const path = `${M.ctx.session.profile.id}/${M.id}/${crypto.randomUUID()}-${safeName(c.storedName)}`;
+      await api.upload(path, c.blob);
+      const name = c.name.slice(-200);
+      const mime = c.mime || file.type || '';
+      const r = await api.rpc('register_upload', { module_id: M.id, name, size, original_size: c.originalSize, mime, path, extracted_text: text || '' });
+      M.uploads.unshift({ id: r.id, name, size, original_size: c.originalSize, mime, path, has_text: !!(text && text.trim()), created_at: new Date().toISOString() });
+      toast(c.compressed && size < c.originalSize ? `Uploaded "${displayName(name)}". Compressed ${fmtSize(c.originalSize)} to ${fmtSize(size)}.` : `Uploaded "${displayName(name)}"`, 'success', 5000);
     } catch (e) {
       toast(`Could not upload "${file.name}": ${e.message}`, 'error', 6000);
     }

@@ -933,7 +933,7 @@ begin
              and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')  -- skip extension functions
   loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
-    if f.proname in ('ping','request_password_reset','self_reset_password') then
+    if f.proname in ('ping','request_password_reset','self_reset_password','reset_with_recovery_code') then
       execute format('grant execute on function %s to anon, authenticated', f.sig);
     elsif f.proname like 'svc\_%' then
       execute format('grant execute on function %s to service_role', f.sig);

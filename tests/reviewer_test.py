@@ -2,7 +2,7 @@
     PGDATABASE=portal_reviewer PORT=8792 node dev/server.mjs &
     python3 tests/reviewer_test.py
 """
-import json, os, subprocess, sys, time, urllib.request
+import json, os, re, subprocess, sys, time, urllib.request
 sys.path.insert(0, os.path.dirname(__file__))
 from helpers import Portal
 from playwright.sync_api import sync_playwright, expect
@@ -200,7 +200,7 @@ with sync_playwright() as p:
     m.close()
 
     # admin: sees both students, toggle maps to mine:true
-    a = br.new_context(viewport={"width": 1400, "height": 900}); ap = a.new_page(); watch(ap, "admin")
+    a = br.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True); ap = a.new_page(); watch(ap, "admin")
     login(ap, "admin", "admin-pass-123")
     ap.goto(f"{B}/#/review"); ap.wait_for_selector(".rv-queue")
     assert "Ben Okafor" in ap.inner_text(".rv-queue") and ap.locator(".rv-queue tr.is-overdue").count() == 1
@@ -216,6 +216,36 @@ with sync_playwright() as p:
     ap.goto(f"{B}/#/review/submission/{sub_b['submission_id']}"); ap.wait_for_selector(".rv-panel [data-crit]")
     shot(ap, "17_mobile_grade")
     sw = ap.evaluate("document.documentElement.scrollWidth"); assert sw <= 376, f"horizontal overflow {sw}"
+    # sticky mobile submit bar: visible, and tapping it with nothing scored shows the rubric problems
+    expect(ap.locator(".rv-mbar [data-mbar-submit]")).to_be_visible()
+    ap.click("[data-mbar-submit]"); expect(ap.locator(".rv-problems")).to_be_visible()
+    shot(ap, "17b_mobile_bar", full=False)
+    # submit-and-continue: Ben sends C2 while C1 is still waiting; the queue groups both under Ben, oldest first
+    sub_b2 = P.rpc(T2, "submit_module", {"module_id": "constellation.C2", "body": "Ben's C2 draft about river sampling plans. " * 12, "disclosure": {"honesty": True}})
+    ap.goto(f"{B}/#/review"); ap.wait_for_selector(".rv-queue")
+    ben_rows = ap.locator(".rv-queue tbody tr[data-student='%s']" % s2["id"])
+    expect(ben_rows).to_have_count(2)
+    expect(ben_rows.first).to_contain_text("2 waiting"); expect(ben_rows.first).to_contain_text("C1")
+    expect(ben_rows.nth(1)).to_have_class(re.compile("rv-grp-more")); expect(ben_rows.nth(1)).to_contain_text("C2")
+    assert ap.locator(".rv-queue tbody tr").first.get_attribute("data-student") == s2["id"], "oldest student first"
+    shot(ap, "18_mobile_grouped")
+    sw = ap.evaluate("document.documentElement.scrollWidth"); assert sw <= 376, f"horizontal overflow {sw}"
+    ap.set_viewport_size({"width": 1400, "height": 900}); ap.reload(); ap.wait_for_selector(".rv-queue"); shot(ap, "19_grouped_desktop")
+    # gzip-stored upload opens as the original
+    import gzip as _gz
+    gz_raw = b"Compressed field notes line\n" * 2000
+    gpath = f"{s1['id']}/{int(time.time()*1000)}-notes.txt.gz"
+    req = urllib.request.Request(f"{B}/storage/v1/object/uploads/{gpath}", data=_gz.compress(gz_raw), method="POST",
+        headers={"apikey": P.anon, "Authorization": "Bearer " + T1, "Content-Type": "application/gzip", "x-upsert": "false"})
+    urllib.request.urlopen(req).read()
+    gid = P.rpc(T1, "register_upload", {"module_id": "constellation.C2", "name": "notes.txt.gz", "size": 100, "mime": "text/plain", "path": gpath, "extracted_text": "notes"})["id"]
+    gsub = P.rpc(T1, "submit_module", {"module_id": "constellation.C2", "body": "Ava C2 with compressed notes attached for the reviewer. " * 12, "disclosure": {"honesty": True}, "file_ids": [gid]})
+    ap.goto(f"{B}/#/review/submission/{gsub['submission_id']}"); ap.wait_for_selector(".rv-file")
+    expect(ap.locator(".rv-file-name")).to_have_text("notes.txt")
+    with ap.expect_download() as dl: ap.click(".rv-file [data-dl]")
+    d = dl.value; assert d.suggested_filename == "notes.txt", d.suggested_filename
+    assert open(d.path(), "rb").read() == gz_raw, "download was not decompressed"
+    print("grouping, mobile bar and gz download ok")
     a.close()
     br.close()
 

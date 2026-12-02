@@ -81,10 +81,11 @@ export async function renderUsers(main, ctx) {
     if (!st.users.length) { host.innerHTML = emptyState('No people yet', 'Add the first student or reviewer.', 'users'); return; }
     if (!rows.length) { host.innerHTML = emptyState('No matches', 'Try a different search or clear the filters.', 'search'); return; }
     host.innerHTML = `<div class="adm-table-scroll"><table class="data-table adm-table adm-people-table">
-      <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Tier</th><th>Reviewers / students</th><th>Status</th><th>Last seen</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead>
+      <thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Tier</th><th>Reviewers / students</th><th>Status</th><th>Last seen</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>${rows.map((u) => `<tr data-id="${u.id}" class="${u.is_active ? '' : 'is-disabled'}">
         <td data-label="Name"><div class="adm-namecell"><span class="avatar sm">${initials(u.full_name || u.username)}</span><span><strong>${esc(u.full_name || u.username)}</strong>${u.id === me.id ? ' <span class="muted small">(you)</span>' : ''}</span></div></td>
-        <td data-label="Username"><span class="adm-mono">${esc(u.username)}</span>${u.email ? `<div class="muted small">${esc(u.email)}</div>` : ''}</td>
+        <td data-label="Username"><span class="adm-mono">${esc(u.username)}</span></td>
+        <td data-label="Email" class="adm-email ${u.email ? "" : "is-empty"}">${u.email ? `<a href="mailto:${esc(u.email)}">${esc(u.email)}</a>` : '<span class="muted">-</span>'}</td>
         <td data-label="Role">${roleBadge(u.role)}</td>
         <td data-label="Tier">${u.tier_id ? esc(tierName(u.tier_id)) : '<span class="muted">-</span>'}</td>
         <td data-label="${u.role === 'student' ? 'Reviewers' : 'Students'}">${assignCell(u)}</td>

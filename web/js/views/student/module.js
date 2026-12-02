@@ -1,10 +1,11 @@
 // Module player: header, section sidebar, one section at a time, Submit and Feedback panels.
 import { api } from '../../api.js';
-import { esc, icon, stars, statusBadge, enhanceContent, emptyState, toast, busy } from '../../ui.js';
+import { esc, icon, stars, statusBadge, emptyState, toast, busy } from '../../ui.js';
 import { arcText, store, plural, isConditional, CONDITIONAL_BADGE } from './common.js';
 import { renderSubmit, createDraftController } from './submit.js';
 import { renderFeedback } from './feedback.js';
 import { mountCompass } from './compass.js';
+import { splitParts, readMinutes, partStepper, polishReading } from '../../reader.js';
 
 const SKIP_META = /tier and arc|stars available/i;
 const CHIP_META = /^(time|when)$/i;
@@ -92,7 +93,7 @@ function header(M) {
   const chips = meta.filter((r) => CHIP_META.test(r.label));
   const mainRows = meta.filter((r) => !CHIP_META.test(r.label) && MAIN_META.test(r.label));
   const more = meta.filter((r) => !CHIP_META.test(r.label) && !MAIN_META.test(r.label));
-  const status = M.isInfo ? '' : isConditional(M) ? CONDITIONAL_BADGE : statusBadge(M.status);
+  const status = M.isInfo ? '' : isConditional(M) ? CONDITIONAL_BADGE : M.status === 'submitted' ? `<span class="badge badge-warn">${icon('clock')} Awaiting stars</span>` : statusBadge(M.status);
   const starsHtml = mod.kind === 'module'
     ? `<span class="s-chip s-chip-stars">${stars(M.data.state.stars || 0, mod.stars_available || 3)}<span>${M.data.state.stars || 0} of ${mod.stars_available} stars</span></span>`
     : mod.kind === 'gate' ? `<span class="s-chip">${icon('flag')} Star Gate milestone</span>` : `<span class="s-chip">${icon('book')} Reading</span>`;
@@ -122,8 +123,8 @@ function renderSide(M) {
   const v = M.view || '';
   const subs = M.data.submissions || [];
   const nReviews = subs.reduce((a, s) => a + (s.reviews || []).length, 0);
-  const subLabel = isConditional(M) ? 'One fix needed' : { submitted: 'Under review', passed: 'Passed', returned: 'Revise and resubmit', locked_out: 'Talk to your reviewer' }[M.status]
-    || (M.data.state.can_submit ? 'Draft, files and disclosure' : 'Draft now, submit later');
+  const subLabel = isConditional(M) ? 'One fix needed' : { submitted: 'Submitted, awaiting stars', passed: 'Passed', returned: 'Revise and resubmit', locked_out: 'Talk to your reviewer' }[M.status]
+    || (M.data.state.can_submit ? 'Draft, files and disclosure' : 'Draft now, submit after the earlier module');
   const collapsed = M.sideEl.classList.contains('is-collapsed') || (M.sideEl.dataset.init !== '1' && window.matchMedia('(max-width: 980px)').matches);
   M.sideEl.dataset.init = '1';
   M.sideEl.classList.toggle('is-collapsed', collapsed);
@@ -140,7 +141,7 @@ function renderSide(M) {
       <nav class="s-toc">
         ${M.sections.map((s, i) => `<button type="button" class="s-toc-item ${v === 'sec:' + s.key ? 'active' : ''} ${M.read.has(s.key) ? 'is-read' : ''}" data-view="sec:${esc(s.key)}" ${v === 'sec:' + s.key ? 'aria-current="true"' : ''}>
           <span class="s-toc-check" aria-label="${M.read.has(s.key) ? 'Read' : 'Not read yet'}">${M.read.has(s.key) ? icon('check') : `<span>${i + 1}</span>`}</span>
-          <span class="s-toc-title">${esc(s.title)}</span></button>`).join('')}
+          <span class="s-toc-title">${esc(s.title)}<small>${sectionInfo(M, s).minutes} min${sectionInfo(M, s).steps.length > 1 ? ` · ${sectionInfo(M, s).steps.length} parts` : ''}</small></span></button>`).join('')}
       </nav>
       ${M.isInfo ? '' : `<div class="s-toc-sep"></div>
       <nav class="s-toc s-toc-actions">
@@ -176,33 +177,65 @@ function show(M, v, scroll) {
   }
 }
 
+// ---------- parts: long sections are split by the shared reader ----------
+function sectionInfo(M, sec) {
+  M.chunks = M.chunks || {};
+  if (!M.chunks[sec.key]) {
+    const parts = splitParts(sec.html);
+    M.chunks[sec.key] = { parts, steps: parts, minutes: readMinutes(parts) };
+  }
+  return M.chunks[sec.key];
+}
+
 function renderSection(M, key) {
   const idx = Math.max(0, M.sections.findIndex((s) => s.key === key));
   const sec = M.sections[idx];
   if (!sec) { M.paneEl.innerHTML = `<div class="card">${emptyState('Nothing to read yet', 'This module has no sections.', 'book')}</div>`; return; }
+  const info = sectionInfo(M, sec);
+  const n = info.steps.length;
+  const steps = store.get('step.' + M.id, {}) || {};
+  let step = M.pendingStep === 'last' ? n - 1 : Number.isInteger(M.pendingStep) ? M.pendingStep : (steps[sec.key] || 0);
+  M.pendingStep = null;
+  step = Math.min(Math.max(0, step), n - 1);
+  steps[sec.key] = step; store.set('step.' + M.id, steps);
   const isRead = M.read.has(sec.key);
-  const last = idx === M.sections.length - 1;
+  const lastSec = idx === M.sections.length - 1;
+  const lastStep = step === n - 1;
   const prev = M.sections[idx - 1];
   const next = M.sections[idx + 1];
-  const nextLabel = isRead
-    ? (next ? `Next: ${next.title}` : M.isInfo ? 'Back to dashboard' : 'Go to Submit')
-    : (last ? (M.isInfo ? 'Mark as read and finish' : 'Mark as read and go to Submit') : 'Mark as read and continue');
+  let nextLabel;
+  if (!lastStep) nextLabel = `Next: ${info.parts[step + 1].title}`;
+  else if (isRead) nextLabel = next ? `Next: ${next.title}` : M.isInfo ? 'Back to dashboard' : 'Go to Submit';
+  else nextLabel = lastSec ? (M.isInfo ? 'Mark as read and finish' : 'Mark as read and go to Submit') : 'Mark as read and continue';
+  const hasBack = step > 0 || !!prev;
   M.paneEl.innerHTML = `<article class="card s-sec">
     <div class="s-sec-head">
-      <p class="s-sec-count">Section ${idx + 1} of ${M.sections.length}${isRead ? `<span class="s-sec-read">${icon('check')} Read</span>` : ''}</p>
+      <p class="s-sec-count"><span>Section ${idx + 1} of ${M.sections.length}</span><span class="s-sec-min">${icon('clock')} ${info.minutes} min read</span>${isRead ? `<span class="s-sec-read">${icon('check')} Read</span>` : ''}</p>
       <h2>${esc(sec.title)}</h2>
+      ${partStepper(info.parts, step)}
     </div>
-    <div class="prose s-prose">${sec.html || ''}</div>
+    <div class="prose s-prose rd-prose"><div class="s-step" data-step="${step}" tabindex="-1">${info.parts[step].html}</div></div>
     <footer class="s-sec-nav">
-      ${prev ? `<button class="btn btn-ghost" type="button" data-prev>${icon('chevron-left')} <span>Previous</span></button>` : '<span></span>'}
+      ${hasBack ? `<button class="btn btn-ghost" type="button" data-prev>${icon('chevron-left')} <span>Previous</span></button>` : '<span></span>'}
       <button class="btn btn-primary" type="button" data-next><span>${esc(nextLabel)}</span> ${icon('chevron-right')}</button>
     </footer>
   </article>`;
-  enhanceContent(M.paneEl);
+  polishReading(M.paneEl.querySelector('.s-step'));
+  M.paneEl.querySelectorAll('[data-part]').forEach((b) => { b.onclick = () => { M.pendingStep = Number(b.dataset.part); renderSection(M, sec.key); toTop(true); }; });
+  function toTop(focus = true) {
+    if (focus) { const b = M.paneEl.querySelector('.s-step'); if (b) b.focus({ preventScroll: true }); }
+    const card = M.paneEl.querySelector('.s-sec');
+    const top = card.getBoundingClientRect().top + window.scrollY - 76;
+    if (window.scrollY > top) window.scrollTo({ top, behavior: 'smooth' });
+  }
   const prevBtn = M.paneEl.querySelector('[data-prev]');
-  if (prevBtn) prevBtn.onclick = () => M.show('sec:' + prev.key);
+  if (prevBtn) prevBtn.onclick = () => {
+    if (step > 0) { M.pendingStep = step - 1; renderSection(M, sec.key); toTop(); }
+    else { M.pendingStep = 'last'; M.show('sec:' + prev.key); }
+  };
   const nextBtn = M.paneEl.querySelector('[data-next]');
   nextBtn.onclick = async () => {
+    if (!lastStep) { M.pendingStep = step + 1; renderSection(M, sec.key); toTop(); return; }
     if (!isRead) {
       try { await busy(nextBtn, () => api.rpc('mark_section_read', { module_id: M.id, section_key: sec.key })); }
       catch { return; }
@@ -210,7 +243,7 @@ function renderSection(M, key) {
       if (M.status === 'not_started') M.status = 'in_progress';
       if (M.sections.every((s) => M.read.has(s.key))) toast(M.isInfo ? 'All sections read. Nice work.' : 'All sections read. You are ready to work on your submission.', 'success');
     }
-    if (next) M.show('sec:' + next.key);
+    if (next) { M.pendingStep = 0; M.show('sec:' + next.key); }
     else if (M.isInfo) location.hash = '#/student';
     else M.show('submit');
   };

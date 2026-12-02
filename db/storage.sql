@@ -15,4 +15,4 @@ create policy "primora delete own" on storage.objects for delete to authenticate
 
 drop policy if exists "primora admin delete" on storage.objects;
 create policy "primora admin delete" on storage.objects for delete to authenticated
-  using (bucket_id = 'uploads' and public.storage_can_admin_delete(name));
+  using (bucket_id = 'uploads' and public.storage_can_admin(name));

@@ -116,6 +116,11 @@ def read_sections(pg, n=2):
     for _ in range(n):
         pg.click("[data-next]"); pg.wait_for_timeout(350)
 
+def next_until_hero(pg, limit=120):
+    for _ in range(limit):
+        if pg.locator(".s-hero").count(): return
+        pg.click("[data-next]"); pg.wait_for_timeout(200)
+
 def ask_compass(pg, q):
     pg.click(".s-fab"); pg.wait_for_selector(".s-drawer:not([hidden])")
     pg.wait_for_selector(".s-chat-empty, .s-msg", timeout=8000)
@@ -150,7 +155,7 @@ def write_and_submit(pg, code, mid, text, attach=False, compass=False, expect_at
     if attach: check("1 file" in msg, f"{code}: confirm dialog counts the attached file")
     pg.click(".modal .btn-primary")
     wait_toast(pg, f"{code} submitted", 10000)
-    pg.wait_for_selector(".s-elig >> text=Under review", timeout=8000)
+    pg.wait_for_selector("[data-success] >> text=will award stars later", timeout=8000)
 
 def student_item(pg, code, mid, attach=False, compass=False, expect_attempt=1):
     open_from_dashboard(pg, mid)
@@ -282,6 +287,9 @@ with sync_playwright() as pw:
         check(s1.is_visible(".form-error"), "short password rejected with a message")
         S1PW = "Priya-pass-2026"
         s1.fill("#pw1", S1PW); s1.fill("#pw2", S1PW); s1.click("#pw button[type=submit]")
+        s1.wait_for_selector("[data-rc-code]", timeout=10000)
+        check("recovery code" in s1.inner_text("#main").lower(), "shown a recovery code after the password change")
+        s1.check("[data-rc-saved]"); s1.click("[data-rc-done]")
         s1.wait_for_selector(".s-hero", timeout=10000)
         creds["s1"] = (creds["s1"][0], S1PW)
         STOK[0] = P.login(*creds["s1"])
@@ -309,9 +317,7 @@ with sync_playwright() as pw:
         # WELCOME
         check("start here" in s1.inner_text(".s-cta").lower(), "CTA says Start here")
         s1.click(".s-cta"); s1.wait_for_selector(".s-sec")
-        n = s1.locator(".s-toc-item").count()
-        for i in range(n):
-            s1.click("[data-next]"); s1.wait_for_timeout(300)
+        next_until_hero(s1)
         s1.wait_for_selector(".s-hero")
         check("C1" in s1.inner_text(".s-cta"), "after WELCOME, CTA points to C1")
         if STOP <= 2: finish()
@@ -321,6 +327,7 @@ with sync_playwright() as pw:
         login(rev, *creds["rev"])
         rev.wait_for_selector("#pw1")
         rev.fill("#pw1", "Meera-pass-2026"); rev.fill("#pw2", "Meera-pass-2026"); rev.click("#pw button[type=submit]")
+        rev.wait_for_selector("[data-rc-done]", timeout=10000); rev.check("[data-rc-saved]"); rev.click("[data-rc-done]")
         rev.wait_for_selector(".rv-section", timeout=10000)
         check(rev.locator(".rv-empty-good").count() == 1, "reviewer queue starts empty")
 
@@ -355,7 +362,7 @@ with sync_playwright() as pw:
                 s1.click('[data-view="submit"]') if s1.locator('[data-view="submit"]').is_visible() else None
                 s1.wait_for_timeout(300)
                 if s1.locator("[data-submit]").count():
-                    check(s1.locator("[data-submit]").is_disabled(), f"{nxt} cannot be submitted while {code} is under review")
+                    check(not s1.locator("[data-submit]").is_disabled(), f"{nxt} can be submitted while {code} awaits stars (submit and continue)")
             for ri, (dec, stars) in enumerate(reviews):
                 review(rev, "Priya Sharma", code, dec, stars)
                 if dec in ("not_yet", "conditional"):
@@ -389,9 +396,7 @@ with sync_playwright() as pw:
         shot(s1, "s1_complete", True)
         open_from_dashboard(s1, "constellation.STAR")
         check(s1.locator('[data-view="submit"]').count() == 0, "STAR page has no submit")
-        n = s1.locator(".s-toc-item").count()
-        for i in range(n):
-            s1.click("[data-next]"); s1.wait_for_timeout(250)
+        next_until_hero(s1)
         s1.wait_for_selector(".s-hero")
         check("Read" in s1.inner_text(".s-info-finale"), "STAR page marked read on dashboard")
         if STOP <= 3: finish()
@@ -415,8 +420,7 @@ with sync_playwright() as pw:
         check(st == 0 and pas == 0, f"North Star starts at 0 stars ({st}) and 0 passed")
         check("North Star" in s1.inner_text(".user-role"), "user menu shows the new tier")
         open_from_dashboard(s1, "northstar.WELCOME")
-        for i in range(s1.locator(".s-toc-item").count()):
-            s1.click("[data-next]"); s1.wait_for_timeout(250)
+        next_until_hero(s1)
         s1.wait_for_selector(".s-hero")
         for code, mid, stars in (("N1", "northstar.N1", 3), ("N2", "northstar.N2", 2)):
             DRAFTS[code] = (f"{code} work. I collected my data for ten days with my mentor. The correlation between noise and waste was 0.62 "
@@ -432,6 +436,7 @@ with sync_playwright() as pw:
         login(s2, *creds["s2"])
         s2.wait_for_selector("#pw1")
         s2.fill("#pw1", "Ananya-pass-2026"); s2.fill("#pw2", "Ananya-pass-2026"); s2.click("#pw button[type=submit]")
+        s2.wait_for_selector("[data-rc-done]", timeout=10000); s2.check("[data-rc-saved]"); s2.click("[data-rc-done]")
         s2.wait_for_selector(".s-hero")
         creds["s2"] = (creds["s2"][0], "Ananya-pass-2026")
         STOK[0] = P.login(*creds["s2"])

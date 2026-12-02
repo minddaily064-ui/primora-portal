@@ -1,6 +1,7 @@
 // #/review/student/:id : student profile, module timeline, submissions history, Compass usage.
 import { api } from '../../api.js';
 import { esc, icon, stars, statusBadge, fmtDate, fmtDateTime, emptyState, modal, loading, enhanceContent } from '../../ui.js';
+import { mountReader } from '../../reader.js';
 import { avatar, pct, lastSeen, rvError, RESEARCH_FIELDS, kindBadge, versionBadge } from './common.js';
 
 const subStatus = { submitted: ['Awaiting review', 'warn'], returned: ['Returned', 'danger'], passed: ['Passed', 'success'] };
@@ -108,8 +109,8 @@ export async function openModuleContent(moduleId, studentId) {
       ${secs.length > 1 ? `<nav class="rv-toc" aria-label="Sections">${secs.map((s, i) => `<a href="#" data-jump="${i}" class="${s.audience === 'staff' ? 'is-staff' : ''}">${esc(s.title || s.key)}</a>`).join('')}</nav>` : ''}
       ${secs.map((s, i) => `<section class="rv-sec ${s.audience === 'staff' ? 'is-staff' : ''}" data-sec="${i}">
         <h3>${esc(s.title || s.key)} ${s.audience === 'staff' ? `<span class="badge badge-warn">${icon('lock')} Staff only</span>` : ''}</h3>
-        <div class="prose">${s.html || ''}</div></section>`).join('') || emptyState('No content', 'This module has no sections yet.', 'book')}`;
-    enhanceContent(body);
+        <div data-reader="${i}"></div></section>`).join('') || emptyState('No content', 'This module has no sections yet.', 'book')}`;
+    body.querySelectorAll('[data-reader]').forEach((el) => mountReader(el, secs[Number(el.dataset.reader)].html || '', { compact: true }));
     body.addEventListener('click', (e) => {
       const a = e.target.closest('[data-jump]');
       if (!a) return;

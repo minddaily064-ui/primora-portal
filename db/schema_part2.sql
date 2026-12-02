@@ -286,7 +286,7 @@ begin
   for pass in 1..2 loop
     if groq is not null and coalesce(only_provider, 'groq') = 'groq' then
       foreach model in array models loop
-        continue when model = '';
+        continue when model !~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$' or model like '%..%';  -- model names only
         continue when pass = 1 and exists (select 1 from public.ai_cooldowns c where c.ai_model = 'groq:' || model and c.until > now());
         req := jsonb_build_object('model', model, 'messages', msgs, 'temperature', 0.4, 'max_tokens', 900);
         if model like 'openai/gpt-oss%' then req := req || '{"reasoning_effort":"low"}'::jsonb; end if;
@@ -302,7 +302,7 @@ begin
     end if;
     if gem is not null and coalesce(only_provider, 'gemini') = 'gemini' then
       foreach model in array gmodels loop
-        continue when model = '';
+        continue when model !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$';  -- a bare model name: no '/', '?', '#' or '..' in the URL path
         continue when pass = 1 and exists (select 1 from public.ai_cooldowns c where c.ai_model = 'gemini:' || model and c.until > now());
         -- try both Google endpoints: AI Studio (generativelanguage) and Vertex AI express (aiplatform)
         foreach url in array case when gem like 'AIza%' then

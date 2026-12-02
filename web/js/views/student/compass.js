@@ -1,6 +1,6 @@
 // Compass: the AI research coach drawer (floating button + right-side panel).
 import { api } from '../../api.js';
-import { esc, icon, md, toast } from '../../ui.js';
+import { esc, icon, md, toast, confirmDialog, busy } from '../../ui.js';
 import { fmtTime } from './common.js';
 
 const GENERAL_STARTERS = [
@@ -27,6 +27,13 @@ export function mountCompass(main, { moduleId = null, title = '', getUploads = (
         <span class="s-usage" data-usage title="Questions used today"></span>
         <button class="icon-btn" type="button" data-close aria-label="Close Compass">${icon('x')}</button>
       </header>
+      <p class="s-memnote">${icon('clock')}<span>Compass remembers your recent work to give better answers</span>
+        <span class="s-tip"><button type="button" class="s-tip-btn" aria-label="How Compass memory works" aria-describedby="compass-mem-tip">?</button>
+        <span class="s-tip-txt" role="tooltip" id="compass-mem-tip">Compass keeps a short note of your last 15 steps, such as questions you asked, versions you submitted and reviewer decisions, so its advice stays consistent. Only Compass uses it, and older notes drop off automatically.</span></span></p>
+      <details class="s-mem" data-mem hidden>
+        <summary><span class="s-mem-ico">${icon('book')}</span><span class="s-mem-t">What Compass remembers about your project</span>${icon('chevron-down', 's-mem-chev')}</summary>
+        <div class="s-mem-body" data-mem-body></div>
+      </details>
       <div class="s-chat" data-chat aria-live="polite"></div>
       <div class="s-chat-files" data-files hidden></div>
       <form class="s-chat-form" data-form>
@@ -91,6 +98,26 @@ export function mountCompass(main, { moduleId = null, title = '', getUploads = (
         ${icon('file')}<span>${esc(u.name)}</span></label>`).join('')}</div>`;
   }
 
+  const memEl = host.querySelector('[data-mem]');
+  const memBody = host.querySelector('[data-mem-body]');
+  function renderMemory(text) {
+    memEl.hidden = false;
+    const t = String(text || '').trim();
+    memBody.innerHTML = t
+      ? `<div class="s-mem-text">${md(t)}</div>
+        <div class="s-mem-foot"><span>Compass uses this to pick up where you left off. It only keeps notes about your research.</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-mem-clear>${icon('trash')} Clear memory</button></div>`
+      : `<p class="s-mem-empty">Nothing yet. As you chat, Compass keeps a few short notes about your topic and progress so you do not have to repeat yourself.</p>`;
+  }
+  async function loadMemory() {
+    try { const r = await api.rpc('copilot_memory', {}); renderMemory(r && r.memory); } catch { /* memory is optional */ }
+  }
+  memBody.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-mem-clear]'); if (!b) return;
+    if (!(await confirmDialog('Compass will forget its notes about your project. Your chat history stays. Clear memory?', { title: 'Clear Compass memory', ok: 'Clear memory', danger: true }))) return;
+    try { const r = await busy(b, () => api.rpc('copilot_memory', { clear: true })); renderMemory(r && r.memory); toast('Compass memory cleared', 'success'); } catch { /* toast shown */ }
+  });
+
   let historyP = null;
   async function loadHistory() {
     chat.innerHTML = `<div class="s-chat-loading"><span class="spinner"></span> Loading your conversation...</div>`;
@@ -111,6 +138,7 @@ export function mountCompass(main, { moduleId = null, title = '', getUploads = (
     fab.setAttribute('aria-expanded', 'true');
     document.body.classList.add('s-compass-open');
     renderFiles();
+    loadMemory();
     if (!loaded && !historyP) historyP = loadHistory().finally(() => { historyP = null; });
     setTimeout(() => input.focus(), 50);
   }
@@ -144,6 +172,7 @@ export function mountCompass(main, { moduleId = null, title = '', getUploads = (
       messages.push({ role: 'assistant', content: r.reply || '', created_at: new Date().toISOString() });
       setUsage(r.used_today, r.limit);
       renderChat();
+      loadMemory();
     } catch (e) {
       messages.pop();
       renderChat();

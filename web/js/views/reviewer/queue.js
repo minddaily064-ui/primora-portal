@@ -1,4 +1,5 @@
 // #/review : the review queue (oldest first), stat chips, filters and recent decisions.
+import { recoveryNudge } from '../auth.js';
 import { esc, icon, stars, emptyState, fmtDateTime, timeAgo, debounce } from '../../ui.js';
 import {
   overview, mineToggle, wireMineToggle, isAdmin, mineOnly, isOverdue, waitLabel, avatar, kindBadge, versionBadge,
@@ -6,6 +7,17 @@ import {
 } from './common.js';
 
 const filters = { tier: '', kind: '', q: '' };
+
+// Students can submit the next module before the previous one is reviewed: keep each student's items together,
+// students ordered by their oldest waiting item, items oldest first.
+function grouped(rows) {
+  const by = new Map();
+  rows.slice().sort((a, b) => new Date(a.created_at) - new Date(b.created_at)).forEach((r) => {
+    if (!by.has(r.student_id)) by.set(r.student_id, []);
+    by.get(r.student_id).push(r);
+  });
+  return [...by.values()].flatMap((g) => g.map((r, i) => ({ r, i, n: g.length })));
+}
 
 export async function renderQueue(main, ctx, go) {
   let data;
@@ -18,7 +30,7 @@ export async function renderQueue(main, ctx, go) {
   const queue = data.queue.map((q) => ({ ...q, tier_id: (tierOf[q.student_id] || {}).tier_id || '', tier_name: (tierOf[q.student_id] || {}).tier_name || '' }));
   const overdue = queue.filter((q) => isOverdue(q.created_at)).length;
   const scopeLabel = admin && !mineOnly(ctx) ? 'All students' : 'My students';
-  const first = queue[0];
+  const first = queue.slice().sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0];
 
   main.innerHTML = `
   <div class="page-head">
@@ -26,6 +38,7 @@ export async function renderQueue(main, ctx, go) {
       <p class="muted">Oldest submissions first. Aim to return feedback within ${OVERDUE_DAYS} days.</p></div>
     <div class="row">${mineToggle(ctx)}${first ? `<a class="btn btn-primary" href="#/review/submission/${esc(first.submission_id)}">${icon('play')} Start with the oldest</a>` : ''}</div>
   </div>
+  <div data-recovery-nudge></div>
   <div class="rv-chips">
     <div class="rv-chip"><span class="rv-chip-ico">${icon('inbox')}</span><div><div class="rv-chip-num" data-stat="awaiting">${queue.length}</div><div class="rv-chip-lbl">Awaiting review</div></div></div>
     <div class="rv-chip ${overdue ? 'is-alert' : ''}"><span class="rv-chip-ico">${icon('clock')}</span><div><div class="rv-chip-num" data-stat="overdue">${overdue}</div><div class="rv-chip-lbl">Overdue (over ${OVERDUE_DAYS} days)</div></div></div>
@@ -52,6 +65,7 @@ export async function renderQueue(main, ctx, go) {
       </a></li>`).join('')}</ul>`
     : emptyState('No decisions yet', 'Reviews you complete will be listed here so you can find them again.', 'check')}
   </section>`;
+  if (!admin) recoveryNudge(main.querySelector('[data-recovery-nudge]'), ctx.session.profile);
 
   wireMineToggle(main, () => go('#/review'));
   const list = main.querySelector('[data-list]');
@@ -69,11 +83,12 @@ export async function renderQueue(main, ctx, go) {
     if (!rows.length) { list.innerHTML = emptyState('No submissions match', 'Try clearing the search or filters.', 'search'); return; }
     list.innerHTML = `<div class="rv-table-wrap"><table class="data-table rv-queue">
       <thead><tr><th>Student</th><th>Module</th><th>Kind</th><th>Version</th><th>Waiting</th><th><span class="sr-only">Action</span></th></tr></thead>
-      <tbody>${rows.map((r) => {
+      <tbody>${grouped(rows).map(({ r, i, n }) => {
         const od = isOverdue(r.created_at);
-        return `<tr class="${od ? 'is-overdue' : ''}" data-sid="${esc(r.submission_id)}">
-        <td data-label="Student"><div class="rv-who">${avatar(r.student_name || r.username)}<div><div class="rv-name">${esc(r.student_name || r.username)}</div>
-          <div class="muted small">@${esc(r.username)}${r.tier_name ? ' · ' + esc(r.tier_name) : ''}</div></div></div></td>
+        return `<tr class="${od ? 'is-overdue' : ''} ${n > 1 ? (i === 0 ? 'rv-grp-first' : 'rv-grp-more') : ''}" data-sid="${esc(r.submission_id)}" data-student="${esc(r.student_id)}">
+        <td data-label="Student">${i === 0 ? `<div class="rv-who">${avatar(r.student_name || r.username)}<div><div class="rv-name">${esc(r.student_name || r.username)}${n > 1 ? ` <span class="badge badge-info rv-grp-count" title="Submissions waiting from this student">${n} waiting</span>` : ''}</div>
+          <div class="muted small">@${esc(r.username)}${r.tier_name ? ' · ' + esc(r.tier_name) : ''}</div></div></div>`
+          : `<div class="rv-grp-cont muted small">${icon('chevron-right')} Also from ${esc((r.student_name || r.username).split(/\s+/)[0])}</div>`}</td>
         <td data-label="Module"><span class="rv-code">${esc(r.module_code)}</span> <span class="rv-title">${esc(r.module_title)}</span></td>
         <td data-label="Kind">${kindBadge(r.kind)}</td>
         <td data-label="Version">${versionBadge(r.version)}</td>

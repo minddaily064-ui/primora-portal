@@ -4,6 +4,7 @@ import { esc, icon, busy, toast, confirmDialog, modal, enhanceContent, debounce,
 import { kindBadge, segmented, wireSegmented, KIND_LABEL } from './common.js';
 import { mdToHtml, htmlToMd } from './markdown.js';
 import { UP, DOWN } from './curriculum.js';
+import { mountReader } from '../../reader.js';
 
 const KNOWN = {
   overview: ['Overview', 'all'], why: ['Why this module exists', 'all'], outcomes: ['Learning outcomes', 'all'], lesson: ['Core lesson', 'all'],
@@ -412,7 +413,7 @@ function previewModal(m, tier, previewOf) {
       ${secs(staff).length ? `<nav class="adm-pv-toc">${secs(staff).map((s, i) => `<a href="#" data-goto="${i}">${esc(s.title || s.key)}</a>`).join('')}</nav>` : ''}
       ${secs(staff).map((s, i) => `<section class="adm-pv-sec ${s.audience === 'staff' ? 'staff' : ''}" data-sec="${i}">
         <h3>${esc(s.title || s.key)}${s.audience === 'staff' ? ' <span class="badge badge-warn">Staff only</span>' : ''}</h3>
-        <div class="prose">${previewOf(s)}</div></section>`).join('') || emptyState('No sections', 'This module has no student-visible sections yet.', 'book')}
+        <div data-pvr="${i}"></div></section>`).join('') || emptyState('No sections', 'This module has no student-visible sections yet.', 'book')}
       ${m.kind === 'info' ? '' : `<div class="notice info adm-pv-submit">${icon('upload')}<div><strong>Submission area</strong><br>Students write and submit their ${m.kind === 'gate' ? 'Gate Packet' : 'deliverable'} here.</div></div>`}
     </div>`;
   const md = modal({
@@ -423,8 +424,12 @@ function previewModal(m, tier, previewOf) {
   });
   md.el.classList.add('adm-preview-modal');
   const host = md.el.querySelector('[data-pv]');
-  enhanceContent(host);
-  md.el.querySelector('[data-staff]').addEventListener('change', (e) => { host.innerHTML = draw(e.target.checked); enhanceContent(host); });
+  const mountAll = (staff) => {
+    const list = secs(staff);
+    host.querySelectorAll('[data-pvr]').forEach((el) => mountReader(el, previewOf(list[Number(el.dataset.pvr)]), { compact: true }));
+  };
+  mountAll(false);
+  md.el.querySelector('[data-staff]').addEventListener('change', (e) => { host.innerHTML = draw(e.target.checked); mountAll(e.target.checked); });
   host.addEventListener('click', (e) => {
     const a = e.target.closest('[data-goto]'); if (!a) return; e.preventDefault();
     const s = host.querySelector(`[data-sec="${a.dataset.goto}"]`); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' });

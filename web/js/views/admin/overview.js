@@ -1,6 +1,7 @@
 // #/admin : console overview.
 import { api } from '../../api.js';
 import { esc, icon, fmtDateTime, timeAgo, emptyState, busy, toast, confirmDialog } from '../../ui.js';
+import { recoveryNudge } from '../auth.js';
 import { pageHead, statCard, resetPasswordFlow, auditText, auditTarget, AUDIT_ICON } from './common.js';
 
 export async function renderOverview(main, ctx, { go }) {
@@ -15,6 +16,7 @@ export async function renderOverview(main, ctx, { go }) {
     ${pageHead({ title: `Good ${greeting()}, ${first}`, sub: 'Everything that needs your attention across the programme.',
       actions: `<a class="btn btn-ghost" href="#/admin/curriculum">${icon('layers')} Curriculum</a>
         <a class="btn btn-primary" href="#/admin/users?add=1">${icon('plus')} Add person</a>` })}
+    <div data-recovery-nudge></div>
     <section class="adm-stats" aria-label="Key numbers">
       ${statCard({ num: c.students, label: 'Active students', href: '#/admin/users?role=student', iconName: 'users' })}
       ${statCard({ num: c.reviewers, label: 'Reviewers', href: '#/admin/users?role=reviewer', iconName: 'user' })}
@@ -56,6 +58,7 @@ export async function renderOverview(main, ctx, { go }) {
           <time class="muted small" title="${esc(fmtDateTime(r.created_at))}">${esc(timeAgo(r.created_at))}</time></li>`).join('')}</ul>`
         : emptyState('No activity yet', '', 'clock')}
     </section>`;
+  recoveryNudge(main.querySelector('[data-recovery-nudge]'), ctx.session.profile);
 
   // stat card "#resets" scrolls instead of routing
   main.querySelector('a[href="#resets"]').addEventListener('click', (e) => {

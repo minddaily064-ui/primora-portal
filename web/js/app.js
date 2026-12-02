@@ -24,7 +24,7 @@ const NAV = {
   reviewer: [['#/review', 'Review queue', 'inbox'], ['#/review/students', 'My students', 'users'], ['#/library', 'Library', 'book']],
   admin: [['#/admin', 'Overview', 'grid'], ['#/admin/users', 'People', 'users'], ['#/review', 'Reviews', 'inbox'],
     ['#/admin/curriculum', 'Curriculum', 'layers'], ['#/admin/safeguarding', 'Safeguarding', 'shield'],
-    ['#/admin/settings', 'Settings', 'settings'], ['#/library', 'Library', 'book']],
+    ['#/admin/storage', 'Storage', 'file'], ['#/admin/settings', 'Settings', 'settings'], ['#/library', 'Library', 'book']],
 };
 
 function shell(bare) {
@@ -49,6 +49,7 @@ function shell(bare) {
         <span class="user-meta"><span class="user-name">${esc(p.full_name || p.username)}</span><span class="user-role">${esc(p.role)}${state.session.tier ? ' · ' + esc(state.session.tier.name) : ''}</span></span>${icon('chevron-down')}</button>
       <div class="menu" hidden>
         <div class="menu-head">Signed in as <strong>${esc(p.username)}</strong></div>
+        <a href="#/account">${icon('user')} Account</a>
         <a href="#/account/password">${icon('key')} Change password</a>
         <button data-signout>${icon('logout')} Sign out</button>
       </div>

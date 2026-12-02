@@ -235,3 +235,103 @@ main.bare { min-height: 100vh; }
   body { background: #fff; }
   .card { box-shadow: none; }
 }
+
+/* ---------- small phones: full-screen modals, comfortable tap targets ---------- */
+@media (max-width: 860px) {
+  .topbar .nav-toggle, .user-btn { min-width: 44px; min-height: 44px; }
+  .mainnav a { min-height: 44px; }
+  html, body { overflow-x: hidden; }
+}
+@media (max-width: 480px) {
+  .modal-backdrop { padding: 0; place-items: stretch; }
+  body .modal-backdrop .modal, body .modal-backdrop .modal-wide { width: 100%; max-width: none; max-height: none; height: 100%; border-radius: 0; }
+  .modal-body { flex: 1; }
+  .modal-foot { flex-wrap: wrap; padding-bottom: calc(.9rem + env(safe-area-inset-bottom)); }
+  .modal-foot .btn { flex: 1 1 auto; min-height: 44px; }
+  .modal-head .icon-btn { width: 44px; height: 44px; }
+}
+
+/* ---------- shared reader (web/js/reader.js): parts, tables, key ideas ---------- */
+.rd-prose { max-width: 70ch; font-size: 1.04rem; line-height: 1.8; }
+.rd-prose p { margin: 0 0 1.2em; }
+.rd-prose > :first-child, .rd-prose .s-step > :first-child { margin-top: 0; }
+.rd-prose h4 { font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; color: var(--brand-900); margin: 1.8em 0 .6em; }
+.rd-stepper { margin-top: 1rem; display: grid; gap: .6rem; }
+.rd-stepper-top { display: flex; align-items: center; gap: .9rem; }
+.rd-stepper-lbl { font-size: .8rem; font-weight: 700; color: var(--brand-700); white-space: nowrap; }
+.rd-stepper-bar { display: flex; gap: 4px; flex: 1; max-width: 340px; }
+.rd-stepper-bar i { flex: 1; height: 5px; border-radius: 3px; background: var(--line); transition: background .2s; }
+.rd-stepper-bar i.done { background: var(--brand-500); }
+.rd-stepper-bar i.on { background: var(--accent); }
+.rd-parts { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); max-width: 70ch; }
+.rd-parts > summary { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 44px; padding: .45rem .9rem; cursor: pointer; list-style: none; font-size: .9rem; }
+.rd-parts > summary::-webkit-details-marker { display: none; }
+.rd-parts-cur { font-weight: 600; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-parts-all { display: inline-flex; align-items: center; gap: .3rem; color: var(--brand-600); font-size: .82rem; font-weight: 600; white-space: nowrap; }
+.rd-parts-all .icon { width: 1rem; height: 1rem; transition: transform .2s; }
+.rd-parts[open] .rd-parts-all .icon { transform: rotate(180deg); }
+.rd-parts ol { list-style: none; margin: 0; padding: .3rem; border-top: 1px solid var(--line); max-height: 50vh; overflow-y: auto; }
+.rd-parts li { margin: 0; }
+.rd-parts li button { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 44px; padding: .4rem .6rem; border: 0; border-radius: 8px; background: none;
+  font: inherit; font-size: .9rem; color: var(--ink); text-align: left; cursor: pointer; }
+.rd-parts li button:hover { background: var(--brand-50); }
+.rd-parts li button.on { background: var(--brand-50); font-weight: 600; color: var(--brand-800); }
+.rd-parts-n { flex: none; display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 1px solid var(--line-strong); font-size: .75rem; color: var(--muted); }
+.rd-parts li button.on .rd-parts-n { border-color: var(--accent); background: var(--accent); color: var(--surface); }
+.rd-parts li button.done .rd-parts-n { border-color: var(--brand-500); background: var(--brand-500); color: var(--surface); }
+.rd-parts-n .icon { width: .85rem; height: .85rem; }
+.rd-table { position: relative; margin: 1.5em 0 .6em; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow);
+  overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.rd-table:focus-visible { outline: 2px solid var(--brand-500); outline-offset: 2px; }
+.rd-table table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: .9rem; line-height: 1.5; }
+.rd-table colgroup { display: none; }
+.rd-table th { background: var(--brand-50); color: var(--brand-900); text-align: left; font-weight: 600; }
+.rd-table th, .rd-table td { padding: .7rem .85rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.rd-table tr:last-child td { border-bottom: 0; }
+.rd-more { margin: 0 0 1.5em; }
+.rd-keyidea, .prose blockquote.rd-keyidea { position: relative; margin: 1.6em 0; padding: 1rem 1.2rem 1.05rem; border: 0; border-left: 4px solid var(--accent); border-radius: 0 12px 12px 0; background: var(--accent-soft); }
+.prose .rd-keyidea > :last-child { margin-bottom: 0; }
+.rd-keyidea-lbl { display: flex; align-items: center; gap: .35rem; font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--warn); margin-bottom: .35rem; }
+.rd-keyidea-lbl .icon { width: .9rem; height: .9rem; color: var(--accent); }
+.rd-nav { display: flex; justify-content: space-between; align-items: center; gap: .8rem; margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.rd-nav .btn { min-height: 44px; max-width: 100%; }
+.rd-compact .rd-prose { font-size: .98rem; }
+@media (max-width: 760px) {
+  .rd-prose { font-size: 1rem; line-height: 1.75; }
+  .rd-table table { min-width: 560px; }
+  .rd-table table.rd-sticky tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 0 var(--line); max-width: 42vw; }
+  .rd-table table.rd-sticky thead tr > :first-child, .rd-table table.rd-sticky th:first-child { background: var(--brand-50); }
+  .rd-nav { flex-direction: column-reverse; align-items: stretch; }
+  .rd-nav .btn { width: 100%; justify-content: center; }
+  .rd-nav > span:empty { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .rd-stepper-bar i, .rd-parts-all .icon { transition: none; } }
+/* gentle one-time nudge (recovery code) */
+.s-nudge { display: flex; align-items: center; gap: .9rem; padding: .85rem 1rem; margin-bottom: 1rem; border-radius: var(--radius); background: var(--info-soft);
+  border: 1px solid color-mix(in srgb, var(--info) 25%, var(--line)); }
+.s-nudge > .icon { flex: none; color: var(--info); width: 1.3rem; height: 1.3rem; }
+.s-nudge > div { flex: 1; min-width: 0; }
+.s-nudge p { margin: .1rem 0 0; font-size: .88rem; color: var(--muted); }
+.s-nudge .btn { min-height: 44px; white-space: nowrap; }
+.s-nudge .icon-btn { min-width: 44px; min-height: 44px; }
+@media (max-width: 560px) { .s-nudge { flex-wrap: wrap; } .s-nudge > div { flex-basis: calc(100% - 4rem); } .s-nudge .btn { flex: 1; } }
+/* recovery code box */
+.rc-box { margin: 1rem 0; padding: 1.1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+.rc-lbl { margin: 0 0 .5rem; font-size: .74rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--brand-700); }
+.rc-code { font-size: clamp(1.15rem, 5vw, 1.5rem); font-weight: 600; letter-spacing: .12em; overflow-wrap: anywhere; }
+.rc-actions { display: flex; gap: .6rem; margin: .8rem 0; flex-wrap: wrap; }
+.rc-actions .btn { flex: 1; min-height: 44px; justify-content: center; }
+.rc-note { display: flex; gap: .5rem; align-items: flex-start; margin: 0 0 .4rem; font-weight: 600; color: var(--ink); }
+.rc-note .icon { flex: none; color: var(--success); margin-top: .15rem; }
+.rc-confirm { margin: .4rem 0 1rem; min-height: 44px; }
+.rc-input { font-family: ui-monospace, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
+.acct .btn { min-height: 44px; }
+.rd, .rd-prose { min-width: 0; max-width: 100%; }
+/* phones: every tap target at least 44 px */
+@media (max-width: 760px) {
+  .btn, .btn-sm, .icon-btn, .adm-chip, .rv-dec, input:not([type=checkbox]):not([type=radio]), select { min-height: 44px; }
+  .icon-btn, .icon-btn.sm { min-width: 44px; }
+  .btn-sm { padding-top: .5rem; padding-bottom: .5rem; }
+}
+@media (max-width: 760px) { .adm-sec-toggle, .rv-levels button, .rv-stars button, .rv-templates button { min-height: 44px; } }
+@media (max-width: 760px) { .rv-seg button { min-height: 44px; min-width: 44px; } }

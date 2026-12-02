@@ -75,7 +75,7 @@ select public.${fn}(${lit(JSON.stringify(p ?? {}))}::jsonb)::text; commit;`;
 async function storageAllowed(kind, objectName, claims) {
   if (claims.role === 'service_role') return true;
   if (claims.role !== 'authenticated') return false;
-  const fn = kind === 'write' ? 'storage_can_write' : kind === 'admin_delete' ? 'storage_can_admin_delete' : 'storage_can_read';
+  const fn = kind === 'write' ? 'storage_can_write' : kind === 'admin_delete' ? 'storage_can_admin' : 'storage_can_read';
   const sql = `begin; set local role authenticated; select set_config('request.jwt.claims', ${lit(JSON.stringify(claims))}, true) \\g /dev/null
 select public.${fn}(${lit(objectName)}); commit;`;
   const r = await psql(sql);

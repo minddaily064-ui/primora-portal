@@ -3,6 +3,7 @@ import { api } from '../../api.js';
 import { esc, icon, stars, statusBadge, emptyState } from '../../ui.js';
 import { parseArc, splitTitle, firstName, trackLabel, pickNext, plural } from './common.js';
 import { mountCompass } from './compass.js';
+import { recoveryNudge } from '../auth.js';
 
 export async function renderDashboard(main, ctx) {
   const ov = await api.rpc('student_overview');
@@ -22,7 +23,9 @@ export async function renderDashboard(main, ctx) {
     <div class="s-dash">
       ${ov.complete ? celebration(tier) : ''}
       ${hero(ov, tier, p, next)}
+      <div data-recovery-nudge></div>
       ${alerts(mods)}
+      ${awaiting(mods)}
       <div class="s-dash-grid">
         <section class="s-journey" aria-labelledby="journey-h">
           <div class="s-section-head">
@@ -46,6 +49,7 @@ export async function renderDashboard(main, ctx) {
       </div>
     </div>`;
 
+  recoveryNudge(main.querySelector('[data-recovery-nudge]'), p);
   const compass = mountCompass(main, { moduleId: null, title: 'General questions' });
   main.querySelectorAll('[data-open-compass]').forEach((b) => b.addEventListener('click', () => compass.open()));
 }
@@ -101,6 +105,7 @@ function hero(ov, tier, p, next) {
           <span class="s-mark" style="left:${markPct}%"><span class="s-mark-lbl">${target} to complete</span></span>
         </div>
         <p class="s-starmsg">${starMsg}</p>
+        ${pendingLine(ov.modules || [])}
       </div>
       <div class="s-passmeter">
         <div class="s-ring" style="--p:${passPct}"><span>${ov.passed}<small>/${ov.total}</small></span></div>
@@ -108,6 +113,27 @@ function hero(ov, tier, p, next) {
         <span class="s-sub">${ov.total - ov.passed > 0 ? `${ov.total - ov.passed} to go` : 'All passed'}</span></div>
       </div>
     </div>
+  </section>`;
+}
+
+function pendingLine(mods) {
+  const sub = mods.filter((m) => m.status === 'submitted' && m.kind !== 'info');
+  if (!sub.length) return '';
+  const upTo = sub.reduce((a, m) => a + (Number(m.stars_available) || 0), 0);
+  return `<p class="s-pending" data-pending>${icon('clock')}<span><strong>${upTo ? `Up to ${upTo} ${upTo === 1 ? 'star' : 'stars'}` : 'Stars'} pending</strong> from ${plural(sub.length, 'submitted module')}</span></p>`;
+}
+
+// Submitted work waits for stars; the student does not need to wait for it.
+const AWAIT = `<span class="badge badge-warn s-await">${icon('clock')} Awaiting stars</span>`;
+function modBadge(m) { return m.status === 'submitted' ? AWAIT : statusBadge(m.status); }
+
+function awaiting(mods) {
+  const list = mods.filter((m) => m.status === 'submitted' && m.kind !== 'info');
+  if (!list.length) return '';
+  return `<section class="s-awaiting" aria-label="Awaiting stars">
+    <span class="s-awaiting-ico">${icon('clock')}</span>
+    <div><strong>${list.length === 1 ? '1 module is' : `${list.length} modules are`} awaiting stars</strong>
+    <p>${list.map((m) => esc(m.code)).join(', ')} ${list.length === 1 ? 'is' : 'are'} with your reviewer. Keep going: you do not need to wait.</p></div>
   </section>`;
 }
 
@@ -142,7 +168,7 @@ function moduleRow(m, next, prevCode, firstLocked) {
   const inner = `
     <span class="s-node s-node-${m.can_view ? m.status : 'locked'}">${nodeIcon(m)}</span>
     <span class="s-mod-body">
-      <span class="s-mod-top"><span class="s-code">${esc(m.code)}</span>${isNext ? '<span class="badge badge-brand">Up next</span>' : ''}${m.can_view ? statusBadge(m.status) : statusBadge('locked')}</span>
+      <span class="s-mod-top"><span class="s-code">${esc(m.code)}</span>${isNext ? '<span class="badge badge-brand">Up next</span>' : ''}${m.can_view ? modBadge(m) : statusBadge('locked')}</span>
       <span class="s-mod-title">${esc(m.title)}</span>
       ${m.can_view
         ? (m.sections_read > 0 && m.status !== 'passed' ? `<span class="s-mod-read"><span class="progress"><span style="width:${pct}%"></span></span><span>${m.sections_read}/${m.sections_total} read</span></span>` : '')
@@ -162,7 +188,7 @@ function gateRow(m, prevCode, firstLocked) {
       <span class="s-gate-title">${esc(t.name)}</span>
       ${m.can_view || !firstLocked ? '' : `<span class="s-mod-lockmsg">${icon('lock')} Unlocks when you submit ${esc(prevCode || 'the previous module')}</span>`}
     </span>
-    <span class="s-gate-status">${m.can_view ? statusBadge(m.status) : statusBadge('locked')}</span>`;
+    <span class="s-gate-status">${m.can_view ? modBadge(m) : statusBadge('locked')}</span>`;
   return m.can_view
     ? `<a class="s-gate" href="#/student/module/${encodeURIComponent(m.id)}">${inner}</a>`
     : `<div class="s-gate is-locked" aria-disabled="true">${inner}</div>`;
