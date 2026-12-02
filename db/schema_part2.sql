@@ -226,7 +226,7 @@ begin
     case when nullif(r->>'hours_per_week','') is not null then '- Time available: ' || (r->>'hours_per_week') || ' hours a week' end,
     case when nullif(r->>'constraints','') is not null then '- Constraints and resources: ' || (r->>'constraints') end,
     case when nullif(r->>'method','') is not null then '- Planned method: ' || (r->>'method') end);
-  if md is not null then
+  if md is not null and jsonb_typeof(md) = 'object' then
     out := out || E'\n\nCURRENT MODULE: ' || (md->>'code') || ' "' || (md->>'title') || '" (' || (md->>'kind') || ')';
     if coalesce(md->>'summary','') <> '' then out := out || E'\n- Summary: ' || (md->>'summary'); end if;
     for s in select * from jsonb_array_elements(coalesce(md->'sections','[]'::jsonb)) loop
@@ -238,7 +238,7 @@ begin
   for f in select * from jsonb_array_elements(coalesce(ctx->'files','[]'::jsonb)) loop
     if coalesce(f->>'text','') <> '' then out := out || E'\n\nATTACHED FILE "' || (f->>'name') || E'" (extract):\n' || (f->>'text'); end if;
   end loop;
-  return out;
+  return coalesce(out, 'You are Compass, the research coach inside the Primora Research student portal. Answer in short bullet points.');
 end $$;
 
 -- One HTTP POST through the http extension. Returns {status, body} or {error}.
