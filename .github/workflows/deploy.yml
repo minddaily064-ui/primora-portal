@@ -70,7 +70,7 @@ jobs:
         run: |
           npx --yes terser@5 --version >/dev/null
           find web/js -name '*.js' | while read f; do
-            npx --yes terser@5 "$f" --module --compress passes=2 --mangle --toplevel --comments false -o "$f.min" && mv "$f.min" "$f"
+            npx --yes terser@5 "$f" --module --compress --mangle --comments false -o "$f.min" && mv "$f.min" "$f"
           done
           for f in web/css/*.css; do python3 -c "import re,sys;s=open(sys.argv[1]).read();s=re.sub(r'/\*.*?\*/','',s,flags=re.S);s=re.sub(r'\s+',' ',s);s=re.sub(r'\s*([{};:,>])\s*',r'\1',s);open(sys.argv[1],'w').write(s)" "$f"; done
           rm -f web/config.example.js

@@ -83,7 +83,9 @@ from playwright.sync_api import sync_playwright
 errors = []
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={"width": 1280, "height": 850})
-    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.on("pageerror", lambda e: (errors.append(str(e)), print("     PAGE ERROR:", str(e)[:300])))
+    pg.on("console", lambda m: print("     CONSOLE", m.type, m.text[:300]) if m.type in ("error", "warning") else None)
+    pg.on("requestfailed", lambda r: print("     REQUEST FAILED", r.url[:150], r.failure))
     for i in range(12):
         try:
             pg.goto(SITE, wait_until="networkidle"); pg.wait_for_selector("#login", timeout=15000); break
