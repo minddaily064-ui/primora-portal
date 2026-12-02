@@ -1,0 +1,40 @@
+/* =====================================================================
+   THEME: the only file to edit to re-brand the portal.
+   Swap these values to match the Primora logo; everything else follows.
+   ===================================================================== */
+:root {
+  /* brand */
+  --brand-900: #0d1533;   /* deep night sky: top bar, headings */
+  --brand-800: #16214a;
+  --brand-700: #22306a;
+  --brand-600: #33449a;   /* primary buttons, links */
+  --brand-500: #4659c4;
+  --brand-100: #e6e9f8;
+  --brand-50:  #f2f4fc;
+  --accent:    #d99a1e;   /* star gold: stars, highlights */
+  --accent-soft: #fbf1da;
+
+  /* neutrals */
+  --paper:   #f7f6f2;     /* page background */
+  --surface: #ffffff;     /* cards */
+  --ink:     #161a2b;     /* body text */
+  --muted:   #5d6478;
+  --line:    #e3e2dc;
+  --line-strong: #cfcdc4;
+
+  /* status */
+  --success: #1f7a52;  --success-soft: #e3f3eb;
+  --warn:    #a76a06;  --warn-soft:    #fcf1dc;
+  --danger:  #b4381f;  --danger-soft:  #fbe7e2;
+  --info:    #2f5ea8;  --info-soft:    #e5eef9;
+
+  /* type */
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+
+  /* shape */
+  --radius: 14px;
+  --radius-sm: 9px;
+  --shadow: 0 1px 2px rgba(13, 21, 51, .05), 0 6px 22px rgba(13, 21, 51, .06);
+  --shadow-lg: 0 12px 40px rgba(13, 21, 51, .18);
+}

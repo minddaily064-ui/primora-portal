@@ -1,0 +1,5 @@
+web/config.js
+dev/.storage*
+tests/shots/
+__pycache__/
+*.pyc

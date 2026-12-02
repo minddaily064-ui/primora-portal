@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Primora Research">
+  <!-- Placeholder mark. Replace this file with the real Primora logo (keep the same file name). -->
+  <rect width="64" height="64" rx="16" fill="#0d1533"/>
+  <circle cx="32" cy="32" r="19" fill="none" stroke="#33449a" stroke-width="2"/>
+  <path d="M32 14l4.2 13.8L50 32l-13.8 4.2L32 50l-4.2-13.8L14 32l13.8-4.2z" fill="#d99a1e"/>
+  <circle cx="47" cy="17" r="2.2" fill="#f2f4fc"/>
+  <circle cx="17" cy="46" r="1.6" fill="#f2f4fc"/>
+</svg>
