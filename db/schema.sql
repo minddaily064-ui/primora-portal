@@ -245,7 +245,8 @@ begin
       'sections_read', r.n_read, 'sections_total', r.n_sections,
       'can_view', prev_ok_view, 'can_submit', all_prev_passed and r.kind <> 'info');
     prev_ok_view := r.status in ('submitted','returned','passed') or (r.kind = 'info' and prev_ok_view);
-    all_prev_passed := all_prev_passed and (r.status = 'passed' or r.kind = 'info');
+    -- submit and continue: the next module opens for submission once the previous one is SUBMITTED (stars come later)
+    all_prev_passed := all_prev_passed and (r.status in ('submitted','returned','passed') or r.kind = 'info');
   end loop;
   return result;
 end $$;
@@ -380,7 +381,7 @@ begin
   if info is null then raise exception 'This module is not in your tier'; end if;
   if not (info->>'can_view')::boolean then raise exception 'This module is still locked'; end if;
   if need_submit and not (info->>'can_submit')::boolean then
-    raise exception 'You can submit this module once every earlier module has passed review'; end if;
+    raise exception 'Submit the earlier modules first, then this one opens'; end if;
   return info;
 end $$;
 
@@ -460,6 +461,8 @@ begin
           -- mime is shown to staff and decides whether a file may be previewed: keep only a well-formed type/subtype
           case when lower(p->>'mime') ~ '^[a-z0-9][a-z0-9!#$&^_.+-]{0,60}/[a-z0-9][a-z0-9!#$&^_.+-]{0,60}$' then lower(p->>'mime') else '' end,
           p->>'path', left(coalesce(p->>'extracted_text',''), 60000)) returning id into new_id;
+  -- size before compression in the browser (for the admin storage page)
+  update public.uploads set original_size = nullif(p->>'original_size','')::int where id = new_id;
   return jsonb_build_object('ok', true, 'id', new_id);
 end $$;
 
@@ -917,7 +920,7 @@ language sql stable security definer set search_path = public as $$
 -- ---------- grants ----------
 -- One place decides who may call what. Re-run `select public._apply_function_grants();` after adding
 -- functions (it runs again at the very end of this file, and reset_db.sh runs it after patch files).
---   anon + authenticated: ping, request_password_reset only
+--   anon + authenticated: ping, request_password_reset, self_reset_password only
 --   service_role:          svc_* (edge functions)
 --   nobody:                _internal helpers, and any function that does not start with a role check
 --   authenticated:         every other function whose body calls public._require(...) / _require_session()
@@ -930,7 +933,7 @@ begin
              and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')  -- skip extension functions
   loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
-    if f.proname in ('ping','request_password_reset') then
+    if f.proname in ('ping','request_password_reset','self_reset_password') then
       execute format('grant execute on function %s to anon, authenticated', f.sig);
     elsif f.proname like 'svc\_%' then
       execute format('grant execute on function %s to service_role', f.sig);

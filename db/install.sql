@@ -246,7 +246,8 @@ begin
       'sections_read', r.n_read, 'sections_total', r.n_sections,
       'can_view', prev_ok_view, 'can_submit', all_prev_passed and r.kind <> 'info');
     prev_ok_view := r.status in ('submitted','returned','passed') or (r.kind = 'info' and prev_ok_view);
-    all_prev_passed := all_prev_passed and (r.status = 'passed' or r.kind = 'info');
+    -- submit and continue: the next module opens for submission once the previous one is SUBMITTED (stars come later)
+    all_prev_passed := all_prev_passed and (r.status in ('submitted','returned','passed') or r.kind = 'info');
   end loop;
   return result;
 end $$;
@@ -381,7 +382,7 @@ begin
   if info is null then raise exception 'This module is not in your tier'; end if;
   if not (info->>'can_view')::boolean then raise exception 'This module is still locked'; end if;
   if need_submit and not (info->>'can_submit')::boolean then
-    raise exception 'You can submit this module once every earlier module has passed review'; end if;
+    raise exception 'Submit the earlier modules first, then this one opens'; end if;
   return info;
 end $$;
 
@@ -461,6 +462,8 @@ begin
           -- mime is shown to staff and decides whether a file may be previewed: keep only a well-formed type/subtype
           case when lower(p->>'mime') ~ '^[a-z0-9][a-z0-9!#$&^_.+-]{0,60}/[a-z0-9][a-z0-9!#$&^_.+-]{0,60}$' then lower(p->>'mime') else '' end,
           p->>'path', left(coalesce(p->>'extracted_text',''), 60000)) returning id into new_id;
+  -- size before compression in the browser (for the admin storage page)
+  update public.uploads set original_size = nullif(p->>'original_size','')::int where id = new_id;
   return jsonb_build_object('ok', true, 'id', new_id);
 end $$;
 
@@ -918,7 +921,7 @@ language sql stable security definer set search_path = public as $$
 -- ---------- grants ----------
 -- One place decides who may call what. Re-run `select public._apply_function_grants();` after adding
 -- functions (it runs again at the very end of this file, and reset_db.sh runs it after patch files).
---   anon + authenticated: ping, request_password_reset only
+--   anon + authenticated: ping, request_password_reset, self_reset_password only
 --   service_role:          svc_* (edge functions)
 --   nobody:                _internal helpers, and any function that does not start with a role check
 --   authenticated:         every other function whose body calls public._require(...) / _require_session()
@@ -931,7 +934,7 @@ begin
              and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')  -- skip extension functions
   loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
-    if f.proname in ('ping','request_password_reset') then
+    if f.proname in ('ping','request_password_reset','self_reset_password') then
       execute format('grant execute on function %s to anon, authenticated', f.sig);
     elsif f.proname like 'svc\_%' then
       execute format('grant execute on function %s to service_role', f.sig);
@@ -1197,6 +1200,7 @@ begin
                    from jsonb_array_elements(md.sections) s where coalesce(s->>'audience','all') = 'all'
                    and s->>'key' in ('why','outcomes','activities','deliverable','quality_gate','copilot'))) end,
     'draft', left(coalesce(pr.draft_body,''), 4000),
+    'memory', st.compass_memory,
     'latest_feedback', (select left(r.feedback, 1500) from public.reviews r join public.submissions s on s.id = r.submission_id
         where s.student_id = st.id and s.module_id = md.id order by r.created_at desc limit 1),
     'files', coalesce((select jsonb_agg(jsonb_build_object('name', u.name, 'text', left(u.extracted_text, 8000)))
@@ -1228,6 +1232,7 @@ begin
     '- Never invent papers, authors, statistics, DOIs or links. Tell them what to search for and where (Google Scholar, OpenAlex, PubMed, JSTOR, their library).',
     '- Keep content age-appropriate. Never ask for personal details (school, address, phone). If research involves people, remind them about consent and ethics review.',
     '', 'STUDENT CONTEXT:',
+    case when coalesce(ctx->>'memory','') <> '' then E'- What you remember about this student from earlier chats (may be out of date):\n' || (ctx->>'memory') end,
     '- Name: ' || coalesce(nullif(ctx->'student'->>'full_name',''), 'the student') || '; tier: ' || coalesce(ctx->'student'->>'tier_name', 'unknown'),
     '- Broad idea: ' || coalesce(nullif(r->>'broad_idea',''), 'not filled in yet'),
     '- Current research question: ' || coalesce(nullif(r->>'current_question',''), 'not written yet'),
@@ -1313,21 +1318,25 @@ begin
       foreach model in array gmodels loop
         continue when model = '';
         continue when pass = 1 and exists (select 1 from public.ai_cooldowns c where c.ai_model = 'gemini:' || model and c.until > now());
-        -- AI Studio keys (AIza...) use the Gemini API; Vertex AI express keys (AQ....) use aiplatform
-        url := case when gem like 'AIza%' then 'https://generativelanguage.googleapis.com/v1beta/models/' || model || ':generateContent'
-                    else 'https://aiplatform.googleapis.com/v1/publishers/google/models/' || model || ':generateContent' end;
-        res := public._http_post_json(url, jsonb_build_object('x-goog-api-key', gem),
-                 jsonb_build_object('systemInstruction', jsonb_build_object('parts', jsonb_build_array(jsonb_build_object('text', system_prompt))),
-                   'contents', contents, 'generationConfig', jsonb_build_object('temperature', 0.4, 'maxOutputTokens', 1200)));
-        st := coalesce((res->>'status')::int, 0);
-        if st = 200 then
-          begin
-            select string_agg(pt->>'text', '') into txt from jsonb_array_elements((res->>'body')::jsonb #> '{candidates,0,content,parts}') pt;
-          exception when others then txt := null; end;
-          if coalesce(trim(txt),'') <> '' then return jsonb_build_object('text', trim(txt), 'provider', 'gemini:' || model); end if;
-        end if;
+        -- try both Google endpoints: AI Studio (generativelanguage) and Vertex AI express (aiplatform)
+        foreach url in array case when gem like 'AIza%' then
+            array['https://generativelanguage.googleapis.com/v1beta/models/' || model || ':generateContent']
+          else array['https://generativelanguage.googleapis.com/v1beta/models/' || model || ':generateContent',
+                     'https://aiplatform.googleapis.com/v1/publishers/google/models/' || model || ':generateContent'] end loop
+          res := public._http_post_json(url, jsonb_build_object('x-goog-api-key', gem),
+                   jsonb_build_object('systemInstruction', jsonb_build_object('parts', jsonb_build_array(jsonb_build_object('text', system_prompt))),
+                     'contents', contents, 'generationConfig', jsonb_build_object('temperature', 0.4, 'maxOutputTokens', 1200)));
+          st := coalesce((res->>'status')::int, 0);
+          if st = 200 then
+            begin
+              select string_agg(pt->>'text', '') into txt from jsonb_array_elements((res->>'body')::jsonb #> '{candidates,0,content,parts}') pt;
+            exception when others then txt := null; end;
+            if coalesce(trim(txt),'') <> '' then return jsonb_build_object('text', trim(txt), 'provider', 'gemini:' || model); end if;
+          end if;
+          exit when st not in (400, 401, 403, 404);
+        end loop;
         if st = 429 or st >= 500 or st = 0 then perform public._ai_cool('gemini:' || model, st); end if;
-        errs := errs || 'gemini ' || model || ' ' || st || ' ' || left(coalesce(res->>'error', res->>'body',''), 200) || '; ';
+        errs := errs || 'gemini ' || model || ' ' || st || ' ' || left(coalesce(res->>'error', res->>'body',''), 300) || '; ';
       end loop;
     end if;
     exit when errs = '' ;
@@ -1363,6 +1372,7 @@ begin
   end if;
   insert into public.copilot_messages(student_id, module_id, role, content) values (m.id, mid, 'user', left(msg, 20000));
   insert into public.copilot_messages(student_id, module_id, role, content, provider) values (m.id, mid, 'assistant', left(res->>'text', 20000), res->>'provider');
+  if (used + 1) % 4 = 0 or (select compass_memory from public.profiles where id = m.id) = '' then perform public._update_compass_memory(m.id); end if;
   return jsonb_build_object('reply', res->>'text', 'provider', res->>'provider', 'used_today', used + 1, 'limit', lim);
 end $$;
 
@@ -1376,6 +1386,130 @@ begin
 end $$;
 
 select public._apply_function_grants();
+
+-- =====================================================================
+-- Part 3: Compass memory, self-service password reset, storage management, compressed uploads
+-- =====================================================================
+alter table public.profiles add column if not exists compass_memory text not null default '';
+alter table public.profiles add column if not exists recovery_hash text;
+alter table public.profiles add column if not exists recovery_fails int not null default 0;
+alter table public.profiles add column if not exists recovery_locked_until timestamptz;
+alter table public.uploads add column if not exists original_size int;
+
+-- ---------- Compass memory: a short running summary of the student's work, carried across modules ----------
+create or replace function public._update_compass_memory(sid uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare old text; convo text; res jsonb;
+begin
+  select compass_memory into old from public.profiles where id = sid;
+  select string_agg(upper(role) || ' [' || coalesce(module_id,'dashboard') || ']: ' || left(content, 600), E'\n' order by id) into convo
+    from (select * from public.copilot_messages where student_id = sid and provider is distinct from 'safeguarding' order by id desc limit 8) q;
+  res := public._ai_complete(
+    'You maintain a short memory file about ONE student for an AI research coach. Output ONLY the updated memory as 4 to 8 short bullet points (max 900 characters total): their topic and current question, decisions they made, what they are stuck on, what they already tried, preferences (e.g. wants simpler English). Keep facts from the old memory unless contradicted. No personal details beyond the research. No advice.',
+    '[]'::jsonb, 'OLD MEMORY:' || E'\n' || coalesce(nullif(old,''),'(empty)') || E'\n\nRECENT CONVERSATION:\n' || coalesce(convo,''));
+  if res->>'text' is not null then
+    update public.profiles set compass_memory = left(res->>'text', 1200) where id = sid;
+  end if;
+exception when others then null; -- memory is best-effort, never break a reply
+end $$;
+
+create or replace function public.copilot_memory(p jsonb default '{}'::jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m public.profiles := public._require(array['student']);
+begin
+  if coalesce((p->>'clear')::boolean, false) then update public.profiles set compass_memory = '' where id = m.id; end if;
+  return jsonb_build_object('memory', (select compass_memory from public.profiles where id = m.id));
+end $$;
+
+-- ---------- self-service password reset with a recovery phrase (no email needed) ----------
+create or replace function public.set_recovery_phrase(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare m public.profiles := public._require(array['admin','reviewer','student']); ph text := lower(regexp_replace(trim(coalesce(p->>'phrase','')), '\s+', ' ', 'g'));
+begin
+  if length(ph) < 8 then raise exception 'Use at least 8 characters, for example three words you will remember'; end if;
+  if ph = m.username then raise exception 'Do not use your username'; end if;
+  update public.profiles set recovery_hash = extensions.crypt(ph, extensions.gen_salt('bf')), recovery_fails = 0, recovery_locked_until = null where id = m.id;
+  perform public._audit('set_recovery_phrase', m.username, '{}'::jsonb);
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.recovery_status(p jsonb default '{}'::jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m public.profiles := public._require(array['admin','reviewer','student']);
+begin
+  return jsonb_build_object('has_phrase', (select recovery_hash is not null from public.profiles where id = m.id));
+end $$;
+
+create or replace function public.self_reset_password(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare u public.profiles; uname text := lower(trim(coalesce(p->>'username','')));
+  ph text := lower(regexp_replace(trim(coalesce(p->>'phrase','')), '\s+', ' ', 'g')); pw text := coalesce(p->>'new_password','');
+  generic text := 'That username and recovery phrase do not match, or no phrase is set. Use "Ask an admin" instead.';
+begin
+  if length(pw) < 8 or length(pw) > 72 then raise exception 'New password must be 8 to 72 characters'; end if;
+  select * into u from public.profiles where username = uname and is_active;
+  if u.id is null or u.recovery_hash is null then perform pg_sleep(0.3); raise exception '%', generic; end if;
+  if u.recovery_locked_until is not null and u.recovery_locked_until > now() then
+    raise exception 'Too many wrong attempts. Try again in 30 minutes or ask an admin.'; end if;
+  if extensions.crypt(ph, u.recovery_hash) <> u.recovery_hash then
+    update public.profiles set recovery_fails = recovery_fails + 1,
+      recovery_locked_until = case when recovery_fails + 1 >= 5 then now() + interval '30 minutes' else null end where id = u.id;
+    raise exception '%', generic;
+  end if;
+  update auth.users set encrypted_password = extensions.crypt(pw, extensions.gen_salt('bf')), updated_at = now() where id = u.id;
+  update public.profiles set recovery_fails = 0, recovery_locked_until = null, must_change_password = false where id = u.id;
+  update public.password_reset_requests set status = 'done', resolved_at = now() where status = 'open' and username = u.username;
+  insert into public.audit_log(actor_id, action, target) values (u.id, 'self_reset_password', u.username);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ---------- storage management for admins ----------
+create or replace function public.admin_storage_overview(p jsonb default '{}'::jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m public.profiles := public._require(array['admin']); days int := nullif(p->>'older_than_days','')::int;
+  minkb int := nullif(p->>'min_kb','')::int; q text := lower(coalesce(p->>'q',''));
+begin
+  return jsonb_build_object(
+    'totals', jsonb_build_object(
+      'files', (select count(*) from public.uploads), 'bytes', (select coalesce(sum(size),0) from public.uploads),
+      'saved_bytes', (select coalesce(sum(greatest(original_size - size, 0)),0) from public.uploads where original_size is not null),
+      'db_bytes', pg_database_size(current_database()), 'storage_limit', 1073741824, 'db_limit', 524288000,
+      'copilot_messages', (select count(*) from public.copilot_messages), 'audit_rows', (select count(*) from public.audit_log)),
+    'files', coalesce((select jsonb_agg(x) from (select jsonb_build_object('id', u.id, 'name', u.name, 'size', u.size, 'original_size', u.original_size,
+        'path', u.path, 'created_at', u.created_at, 'module_id', u.module_id, 'owner', pr.full_name, 'username', pr.username, 'tier_id', pr.tier_id,
+        'in_submission', exists (select 1 from public.submissions s where s.file_ids ? u.id::text)) x
+      from public.uploads u join public.profiles pr on pr.id = u.owner_id
+      where (days is null or u.created_at < now() - make_interval(days => days)) and (minkb is null or u.size >= minkb * 1024)
+        and (q = '' or lower(pr.username) like '%'||q||'%' or lower(pr.full_name) like '%'||q||'%' or lower(u.name) like '%'||q||'%')
+        and (nullif(p->>'tier_id','') is null or pr.tier_id = p->>'tier_id')
+      order by u.size desc limit 500) q), '[]'::jsonb));
+end $$;
+
+create or replace function public.admin_delete_uploads(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m public.profiles := public._require(array['admin']); paths jsonb;
+begin
+  with d as (delete from public.uploads where id::text in (select jsonb_array_elements_text(coalesce(p->'ids','[]'::jsonb))) returning path)
+  select coalesce(jsonb_agg(path), '[]'::jsonb) into paths from d;
+  perform public._audit('delete_files', jsonb_array_length(paths)::text || ' files', '{}'::jsonb);
+  return jsonb_build_object('ok', true, 'paths', paths);
+end $$;
+
+create or replace function public.admin_prune(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m public.profiles := public._require(array['admin']); days int := greatest(coalesce((p->>'older_than_days')::int, 180), 30); n int;
+begin
+  if p->>'what' = 'copilot' then delete from public.copilot_messages where created_at < now() - make_interval(days => days);
+  elsif p->>'what' = 'audit' then delete from public.audit_log where created_at < now() - make_interval(days => days);
+  else raise exception 'Choose copilot or audit'; end if;
+  get diagnostics n = row_count;
+  perform public._audit('prune_' || (p->>'what'), n::text || ' rows', jsonb_build_object('days', days));
+  return jsonb_build_object('ok', true, 'deleted', n);
+end $$;
+
+create or replace function public.storage_can_admin_delete(object_name text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and is_active and role = 'admin') $$;
 
 -- Run after schema.sql on Supabase: private bucket for student uploads + access policies.
 insert into storage.buckets (id, name, public, file_size_limit)
@@ -1391,6 +1525,10 @@ create policy "primora read allowed" on storage.objects for select to authentica
   using (bucket_id = 'uploads' and public.storage_can_read(name));
 create policy "primora delete own" on storage.objects for delete to authenticated
   using (bucket_id = 'uploads' and public.storage_can_write(name));
+
+drop policy if exists "primora admin delete" on storage.objects;
+create policy "primora admin delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'uploads' and public.storage_can_admin_delete(name));
 
 -- Generated by scripts/import_content.py. Safe to re-run (upserts).
 begin;
