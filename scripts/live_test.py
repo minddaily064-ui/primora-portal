@@ -91,6 +91,10 @@ with sync_playwright() as p:
             pg.goto(SITE, wait_until="networkidle"); pg.wait_for_selector("#login", timeout=15000); break
         except Exception:
             time.sleep(10)
+    if pg.locator("#login").count() != 1:
+        print("     URL:", pg.url, "| title:", pg.title()); print("     HTML:", pg.content()[:1500].replace("\n", " "))
+        try: print("     JS sample:", pg.evaluate("fetch('js/app.js').then(r=>r.status+' '+r.text()).then(t=>t.slice(0,400))"))
+        except Exception as e: print("     fetch failed", e)
     check(pg.locator("#login").count() == 1, f"login page loads at {SITE}")
     pg.fill("#username", f"ci-stu-{sfx}"); pg.fill("#password", "ci-student-pass"); pg.click("button[type=submit]")
     pg.wait_for_selector(".topbar", timeout=20000); pg.wait_for_timeout(2500)
