@@ -1268,6 +1268,7 @@ language sql security definer set search_path = public as $$
   insert into public.ai_cooldowns values (model, now() + case when st = 429 then interval '2 minutes' else interval '30 seconds' end)
   on conflict (ai_model) do update set until = excluded.until $$;
 
+drop function if exists public._ai_complete(text, jsonb, text);
 create or replace function public._ai_complete(system_prompt text, history jsonb, message text, only_provider text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare groq text := (select value from public.app_secrets where key = 'groq_api_key');
